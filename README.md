@@ -7,7 +7,7 @@
 ## Uzstādīšana
 1. Izveidojiet GitHub repozitoriju un ielieciet tajā visus failus, arī mapi `.github`.
 2. Settings → Pages → Deploy from a branch → `main`, `/ (root)`.
-3. Actions → "Savākt darbu apjomu sarakstus" → Run workflow. Viena palaišana ilgst līdz 100 minūtēm; ja viss nepagūst, turpina nākamajā.
+3. Actions → "Savākt darbu apjomu sarakstus" → Run workflow. Viena palaišana ilgst līdz 45 minūtēm; ja viss nepagūst, turpina nākamajā.
 
 GitHub Pages privātam repozitorijam vajag maksas plānu. Bez tā repozitorijs jāveido publisks (tajā ir tikai publiski EIS dati).
 

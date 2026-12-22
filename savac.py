@@ -5,7 +5,7 @@ from pathlib import Path
 import openpyxl
 
 NO_GADA = int(os.getenv("NO_GADA", "2026"))          # no kura termiņa gada vākt
-LAIKS_MIN = float(os.getenv("LAIKS_MIN", "100"))     # vienas palaišanas laika limits
+LAIKS_MIN = float(os.getenv("LAIKS_MIN", "45"))     # vienas palaišanas laika limits
 MAX_MB = int(os.getenv("MAX_MB", "600"))             # lielākus pielikumus izlaiž
 BLIVUMS = 2.5                                        # asfalta blīvums, t/m3
 API = os.getenv("API", "https://data.gov.lv/dati/api/3/action/")
@@ -13,7 +13,7 @@ EIS = os.getenv("EIS", "https://www.eis.gov.lv/EKEIS")
 PAUZE = float(os.getenv("PAUZE", "1"))               # pauze starp lejupielādēm, s
 OUT = Path(os.getenv("OUT", Path(__file__).parent / "data"))
 LVC = "40003344207"
-VERSIJA = 5                                          # palielina, kad uzlabo nolasīšanu: tukšos iepirkumus apstrādā no jauna
+VERSIJA = 6                                          # palielina, kad uzlabo nolasīšanu: tukšos iepirkumus apstrādā no jauna
 CELI = re.compile(r"autoceļ|ceļa|ceļu|iel(a|as|u|ām)\b|segum|asfalt|brauktuv|stāvlaukum|velo|ietv|satiksm", re.I)
 MAXB = MAX_MB * 1024 * 1024
 
@@ -55,13 +55,16 @@ def num(s):
     if isinstance(s, (int, float)): return float(s)
     s = re.sub(r"\s", "", str(s or "")).replace(",", ".")
     return float(s) if re.fullmatch(r"\d+(\.\d+)?", s) else None
-def n1(s):
-    m = re.search(r"\d+(\.\d+)?", re.sub(r"\s", "", str(s or "")).replace(",", "."))
-    return round(float(m[0])) if m else None
+def aadt(s):
+    """'9478 / 15839 (2045. gads)' -> 9478; 'A9 - 5234; P98 - 1500' -> 5234 (vairākiem ceļiem lielākais)"""
+    t = cl(s); celi = re.findall(r"\b[APV]\s?\d{1,4}\b", t)
+    t = re.sub(r"\b[APV]\s?\d{1,4}\b", " ", t); t = re.sub(r"\(?\b(19|20)\d\d\.?\s*g\w*\.?\)?", " ", t); t = re.sub(r"\d+[.,]\d+\s*-\s*\d+[.,]\d+\s*km", " ", t)
+    v = [round(float(re.sub(r"\s", "", x).replace(",", "."))) for x in re.findall(r"\d{1,3}(?:\s\d{3})+(?!\d)|\d+(?:[.,]\d+)?", t)]
+    return (max(v) if len(set(celi)) > 1 else v[0]) or None if v else None
 def lv(x): return f"{x:,.0f}".replace(",", " ")
 
 ASF = re.compile(r"asfalt|(^|\s)(AC|SMA)\s?\d", re.I)
-NE = re.compile(r"demont|frēz|bedr|plais|zāģ|griez|savienoj|apstrād|gruntē|ģeo|uzlaušan|pārvietošan", re.I)
+NE = re.compile(r"demont|frēz|bedr|plais|zāģ|griez|savienoj|apstrād|gruntē|ģeo|uzlaušan|pārvietošan|šuv|platform|skatak|remontzon", re.I)
 JA = re.compile(r"būvniec|izbūv|ieklāš|labošan|izlīdzin|uzklāš|remont|ierīkoš", re.I)
 BIEZ = re.compile(r"(\d+(?:[.,]\d+)?)\s*(cm|mm)(?![²2a-zā-ž])", re.I)
 
@@ -77,6 +80,7 @@ def karta(n, u, q):
         if m: x = q * float(m[1].replace(",", ".")) / (100 if m[2].lower() == "cm" else 1000) * BLIVUMS
     return x, n
 
+IZL = []
 def lapa(rows, fails):
     h, hr, c = {}, None, {}
     for i, r in enumerate(rows):
@@ -97,15 +101,17 @@ def lapa(rows, fails):
         if len(r) <= max(c.values()): continue
         n, u, q = cl(r[c["n"]]), cl(r[c["u"]]), num(r[c["q"]])
         k = karta(n, u, q)
-        if not k: continue
+        if not k:
+            if q and re.search(r"asfalt|bitum|(^|\s)(AC|SMA)\s?\d|segum|virsmas", n, re.I): IZL.append(f"{n[:110]} | {u} | {lv(q)}")
+            continue
         if k[0] is None: miss.append(n)
         else:
             s += k[0]
             det.append(re.sub(" būvniecība", "", n, flags=re.I) + f": {lv(q)} {u}" + ("" if u.lower() == "t" else f" ≈ {lv(k[0])} t"))
-    if not re.match(r"[APV]\s*\d", h.get("road", ""), re.I): h = {k: v for k, v in h.items() if k in ("ar", "hr") and n1(v)}
-    if not (n1(h.get("ar")) or s or miss): return None
+    if not re.match(r"[APV]\s*\d", h.get("road", ""), re.I): h = {k: v for k, v in h.items() if k in ("ar", "hr") and aadt(v)}
+    if not (aadt(h.get("ar")) or s or miss): return None
     return dict(file=fails, road=re.sub(r"\s", "", h.get("road", "")).upper(), name=h.get("name", ""), **{"from": h.get("from", ""), "to": h.get("to", "")},
-                aadt=n1(h.get("ar")), ar=h.get("ar", ""), heavy=n1(h.get("hr")), t=round(s), det=det, miss=miss)
+                aadt=aadt(h.get("ar")), ar=h.get("ar", ""), heavy=aadt(h.get("hr")), hr=h.get("hr", ""), t=round(s), det=det, miss=miss)
 
 def xlsx(buf, f):
     wb = openpyxl.load_workbook(io.BytesIO(buf), data_only=True, read_only=True)
@@ -142,7 +148,7 @@ def pdf(buf, f):
     ar = g(r"^\s*AADT\s{2,}(\S.*)$")
     if not (ar or s): return []
     return [dict(file=f, road=g(r"^\s*Ceļa numurs\s+(\S+)").upper(), name=g(r"^\s*Ceļa nosaukums\s+(.+)$"), **{"from": g(r"^\s*Km no\s+(.+)$"), "to": g(r"^\s*Km līdz\s+(.+)$")},
-                 aadt=n1(ar), ar=ar, heavy=n1(g(r"^\s*AADTj?\s*,?\s*kravas\s+(.+)$")), t=round(s), det=det, miss=[], pdf=1)]
+                 aadt=aadt(ar), ar=ar, heavy=aadt(g(r"^\s*AADTj?\s*,?\s*kravas\s+(.+)$")), t=round(s), det=det, miss=[], pdf=1)]
 
 VARDS = re.compile(r"DAS|DDS|apjom|daudzum|tāme|tame|sarakst|izmaks", re.I)
 SATURS = []
@@ -174,6 +180,13 @@ def staiga(src, vards, dz=0):
 
 def atlasi(l):
     """Izmet dublikātus: vienam posmam patur jaunāko sarakstu."""
+    pr = [p for p in l if p.get("pr")]
+    if pr:   # EIS prasībās katra datne ir atsevišķs saraksts (piem., ceļš un būves): patur visas, izmet tikai pilnīgi vienādas
+        out, redz = [], set()
+        for p in pr:
+            k = (p.get("lot"), p["road"], p["from"], p["ar"], p["t"], tuple(p["det"]), "" if p["det"] else p["file"])
+            if k not in redz: redz.add(k); out.append(p)
+        return out
     best = {}
     for p in l:   # l sakārtots no vecākā uz jaunāko dokumentu; xlsx ir svarīgāks par pdf
         k = (p.get("lot"), p["road"], re.sub(r"\s", "", p["from"]), re.sub(r"\s", "", p["to"]))
@@ -273,6 +286,9 @@ def viens(eis, x):
                         log("      atbilde:", n, "B", cl(re.sub(r"<script.*?</script>|<style.*?</style>|<[^>]+>", " ", gal.decode("utf-8", "replace"), flags=re.S))[:600])
                     at = staiga(q, nos)
                 log(f"    {vards[:50]} / {nos[:60]} ({n / 1048576:.1f} MB): saraksti {len(at)}")
+                if x["lvc"] and at and not sum(p["t"] for p in at):
+                    for q0 in IZL[:14]: log("      izslēgts:", q0)
+                IZL.clear()
                 for p in at:
                     m = re.search(r"(\d+)\s*\.\s*(?:iepirkuma\s+)?da[ļl]", vards + " / " + nos + " / " + p.pop("path", ""), re.I)
                     if m: p["lot"] = int(m[1])
@@ -285,8 +301,9 @@ def viens(eis, x):
         w = [q for q in SATURS if q.startswith("*") or VARDS.search(q.rsplit("/", 1)[-1])]
         for q in (w if len(w) > 12 else SATURS)[:30]: log("      ·", q[:170])
     sar.sort(key=lambda p: p.pop("dd"))
-    for p in sar: p.pop("pr", None)
-    return atlasi(sar), kl
+    l = atlasi(sar)
+    for p in l: p.pop("pr", None)
+    return l, kl
 
 def saglaba(db):
     OUT.mkdir(parents=True, exist_ok=True)
@@ -297,8 +314,10 @@ def saglaba(db):
 
 def main():
     f = OUT / "das.json"; db = json.loads(f.read_text("utf-8")) if f.exists() else {"ip": {}}
+    for e in db["ip"].values():
+        for p in e["l"]: p["aadt"] = aadt(p["ar"]); p["heavy"] = aadt(p.get("hr") or p["heavy"])
     ip = db["ip"]; visi = iepirkumi()
-    def vajag(e): return e is None or e.get("v", 1) < VERSIJA and not any(p["t"] or p["aadt"] for p in e["l"]) or e["s"] == "err" and e["m"] < 3
+    def vajag(e): return e is None or e.get("v", 1) < 6 or e.get("v", 1) < VERSIJA and not any(p["t"] or p["aadt"] for p in e["l"]) or e["s"] == "err" and e["m"] < 3
     rinda = [x for x in visi if vajag(ip.get(x["id"]))]
     log(f"Ceļu iepirkumi: {len(visi)}, jāapstrādā: {len(rinda)}")
     beigas = time.time() + LAIKS_MIN * 60; ok = err = nav = 0; eis = Eis()
