@@ -13,7 +13,7 @@ EIS = os.getenv("EIS", "https://www.eis.gov.lv/EKEIS")
 PAUZE = float(os.getenv("PAUZE", "1"))               # pauze starp lejupielādēm, s
 OUT = Path(os.getenv("OUT", Path(__file__).parent / "data"))
 LVC = "40003344207"
-VERSIJA = 4                                          # palielina, kad uzlabo nolasīšanu: tukšos iepirkumus apstrādā no jauna
+VERSIJA = 5                                          # palielina, kad uzlabo nolasīšanu: tukšos iepirkumus apstrādā no jauna
 CELI = re.compile(r"autoceļ|ceļa|ceļu|iel(a|as|u|ām)\b|segum|asfalt|brauktuv|stāvlaukum|velo|ietv|satiksm", re.I)
 MAXB = MAX_MB * 1024 * 1024
 
@@ -228,7 +228,7 @@ class Eis:
         return a
 
     def lejup(self, pid, d, f, kur):
-        with self.s.get(f"{EIS}/Document/DownloadDocumentFile", params=dict(Id=f.get("DocumentId") or d.get("Id"), FileId=f.get("Id"),
+        with self.s.get(f"{EIS}/Document/DownloadDocumentFile", params=dict(Id=d.get("Id") or f.get("DocumentId"), FileId=f.get("Id"),
                         DocumentLinkTypeCode=d.get("DocumentLinkTypeCode") or "PRCDOC", ProcurementIdentifier=str(pid)), timeout=(20, 240), stream=True) as r:
             r.raise_for_status(); n = int(r.headers.get("content-length") or 0)
             if n > MAXB: return n
