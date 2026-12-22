@@ -13,6 +13,7 @@ EIS = os.getenv("EIS", "https://www.eis.gov.lv/EKEIS")
 PAUZE = float(os.getenv("PAUZE", "1"))               # pauze starp lejupielādēm, s
 OUT = Path(os.getenv("OUT", Path(__file__).parent / "data"))
 LVC = "40003344207"
+VERSIJA = 2                                          # palielina, kad uzlabo nolasīšanu: tukšos iepirkumus apstrādā no jauna
 CELI = re.compile(r"autoceļ|ceļa|ceļu|iel(a|as|u|ām)\b|segum|asfalt|brauktuv|stāvlaukum|velo|ietv|satiksm", re.I)
 MAXB = MAX_MB * 1024 * 1024
 
@@ -45,8 +46,8 @@ def iepirkumi():
         if not d or int(d[3]) < NO_GADA: continue
         lvc = str(x["pr"]).split(".")[0] == LVC
         if lvc or re.match(r"45233|45221", x["cpv"]) or CELI.search(x["n"] or ""):
-            out.append(dict(id=i, nr=x["nr"], n=x["n"], lvc=lvc, d=d[3] + d[2] + d[1]))
-    return sorted(out, key=lambda x: (x["lvc"], x["d"]), reverse=True)
+            out.append(dict(id=i, cpv=x["cpv"] or "", nr=x["nr"], n=x["n"], lvc=lvc, d=d[3] + d[2] + d[1]))
+    return sorted(out, key=lambda x: (x["lvc"], bool(re.match("45233(1|2[0-7]|000)", x["cpv"])), x["d"]), reverse=True)
 
 # ---------- saraksta nolasīšana ----------
 def cl(s): return re.sub(r"\s+", " ", str("" if s is None else s)).strip()
@@ -115,6 +116,14 @@ def xlsx(buf, f):
         if p: out.append(p)
     return out
 
+def docx(buf, f):
+    import docx as dx
+    out = []
+    for t in dx.Document(io.BytesIO(buf)).tables:
+        p = lapa([[c.text for c in r.cells] for r in t.rows], f)
+        if p: out.append(p)
+    return out
+
 def xls(buf, f):
     import xlrd
     return [p for s in xlrd.open_workbook(file_contents=buf).sheets() if (p := lapa([s.row_values(i) for i in range(s.nrows)], f))]
@@ -135,18 +144,21 @@ def pdf(buf, f):
                  aadt=n1(ar), ar=ar, heavy=n1(g(r"^\s*AADTj?\s*,?\s*kravas\s+(.+)$")), t=round(s), det=det, miss=[], pdf=1)]
 
 VARDS = re.compile(r"DAS|DDS|apjom|daudzum|tāme|tame|sarakst|izmaks", re.I)
+SATURS = []
 def staiga(src, vards, dz=0):
     """Pārmeklē arhīvu (arī arhīvu arhīvā) un atdod atrastos sarakstus."""
     out = []; ext = vards.lower().rsplit(".", 1)[-1]
     try:
         if ext in ("xlsx", "xlsm"): return xlsx(src if isinstance(src, bytes) else src.read_bytes(), vards)
+        if ext == "docx": return docx(src if isinstance(src, bytes) else src.read_bytes(), vards) if VARDS.search(vards) else []
         if ext == "xls": return xls(src if isinstance(src, bytes) else src.read_bytes(), vards)
         if ext == "pdf": return pdf(src if isinstance(src, bytes) else src.read_bytes(), vards) if VARDS.search(vards) else []
         if dz > 5: return []
         if ext in ("zip", "edoc", "asice"):
             with zipfile.ZipFile(io.BytesIO(src) if isinstance(src, bytes) else src) as z:
                 for i in z.infolist():
-                    if i.is_dir() or i.file_size > MAXB or not re.search(r"\.(xlsx|xlsm|xls|zip|edoc|asice|7z|rar|pdf)$", i.filename, re.I): continue
+                    if not i.is_dir(): SATURS.append(f"{'  ' * dz}{i.filename} [{i.file_size // 1024}K]")
+                    if i.is_dir() or i.file_size > MAXB or not re.search(r"\.(xlsx|xlsm|xls|docx|zip|edoc|asice|7z|rar|pdf)$", i.filename, re.I): continue
                     b = i.filename.replace("\\", "/").rsplit("/", 1)[-1]
                     if b.startswith("~$") or b.lower().endswith(".pdf") and not VARDS.search(b): continue
                     for p in staiga(z.read(i), b, dz + 1): out.append({**p, "path": i.filename + "/" + p.get("path", "")})
@@ -230,7 +242,7 @@ def viens(eis, x):
     if docs is None: raise RuntimeError("EIS lapā nav dokumentu saraksta")
     docs = [d for d in docs if not d.get("IsRecalled") and not IZLAIST.search(d.get("Title") or "")]
     docs.sort(key=lambda d: (not PRIO.search(d.get("Title") or ""), d.get("Id") or 0))
-    sar, kl = [], 0
+    sar, kl = [], 0; SATURS.clear()
     for d in docs:
         vards = cl(d.get("Title"))
         if not x["lvc"] and re.search(r"būvprojekt|rasēj", vards, re.I) and any(p["t"] for p in sar): continue
@@ -238,7 +250,8 @@ def viens(eis, x):
         except Exception as e: kl += 1; log("    KĻŪDA", vards[:60], type(e).__name__, str(e)[:120]); continue
         for f in ff:
             nos = cl(f.get("Title")) or "datne"
-            if not re.search(r"\.(xlsx|xlsm|xls|zip|edoc|asice|7z|rar|pdf)$", nos, re.I): continue
+            SATURS.append("* " + vards[:40] + " / " + nos)
+            if not re.search(r"\.(xlsx|xlsm|xls|docx|zip|edoc|asice|7z|rar|pdf)$", nos, re.I): continue
             if nos.lower().endswith(".pdf") and not VARDS.search(nos): continue
             try:
                 with tempfile.TemporaryDirectory() as td:
@@ -252,6 +265,9 @@ def viens(eis, x):
                     p["dd"] = d.get("Id") or 0; sar.append(p)
             except Exception as e: kl += 1; log("    KĻŪDA", nos[:60], type(e).__name__, str(e)[:120])
             time.sleep(PAUZE)
+    if not any(p["t"] for p in sar) and x["lvc"]:
+        w = [q for q in SATURS if q.startswith("*") or VARDS.search(q.rsplit("/", 1)[-1])]
+        for q in (w if len(w) > 6 else SATURS)[:45]: log("      ·", q[:170])
     sar.sort(key=lambda p: p.pop("dd"))
     return atlasi(sar), kl
 
@@ -265,7 +281,8 @@ def saglaba(db):
 def main():
     f = OUT / "das.json"; db = json.loads(f.read_text("utf-8")) if f.exists() else {"ip": {}}
     ip = db["ip"]; visi = iepirkumi()
-    rinda = [x for x in visi if x["id"] not in ip or ip[x["id"]]["s"] == "err" and ip[x["id"]]["m"] < 3]
+    def vajag(e): return e is None or e.get("v", 1) < VERSIJA and e["s"] != "ok" or e["s"] == "err" and e["m"] < 3
+    rinda = [x for x in visi if vajag(ip.get(x["id"]))]
     log(f"Ceļu iepirkumi: {len(visi)}, jāapstrādā: {len(rinda)}")
     beigas = time.time() + LAIKS_MIN * 60; ok = err = nav = 0; eis = Eis()
     for n, x in enumerate(rinda):
@@ -278,7 +295,7 @@ def main():
             continue
         except Exception as e: l, kl = [], 1; log("    KĻŪDA", type(e).__name__, str(e)[:200])
         nav = 0; s = "ok" if l else "err" if kl else "nav"
-        ip[x["id"]] = dict(nr=x["nr"], s=s, m=ip.get(x["id"], {}).get("m", 0) + 1, l=l); ok += s == "ok"; err += s == "err"
+        ip[x["id"]] = dict(nr=x["nr"], s=s, v=VERSIJA, m=ip.get(x["id"], {}).get("m", 0) + 1, l=l); ok += s == "ok"; err += s == "err"
         log(f"    -> {s}", "; ".join(f"{q['road']} {q['from']}-{q['to']} AADT {q['aadt']} {q['t']} t" for q in l))
         saglaba(db)
         if n == 4 and err == 5: log("Pirmie pieci iepirkumi neizdevās; pārtraucu."); return 1
