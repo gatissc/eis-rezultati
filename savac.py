@@ -312,6 +312,17 @@ def saglaba(db):
     for n, s in (("das.json", t), ("das.js", "window.EIS_DAS=" + t.replace("<", "\\u003c") + ";")):
         q = OUT / (n + ".tmp"); q.write_text(s, "utf-8"); q.replace(OUT / n)
 
+def publice():
+    """Ik pēc 10 minūtēm ieliek līdz šim nolasīto repozitorijā, lai tas uzreiz redzams lapā."""
+    if os.getenv("GITHUB_ACTIONS") != "true": return
+    g = ["git", "-c", "user.name=eis-rezultati", "-c", "user.email=actions@users.noreply.github.com"]
+    try:
+        subprocess.run(g + ["add", "data"], check=True, capture_output=True, timeout=60)
+        if subprocess.run(g + ["diff", "--cached", "--quiet"], timeout=60).returncode == 0: return
+        for a in (["commit", "-m", "Atjaunoti darbu apjomu dati"], ["pull", "--rebase"], ["push"]): subprocess.run(g + a, check=True, capture_output=True, timeout=120)
+        log("    (dati publicēti)")
+    except Exception as e: log("    publicēt neizdevās, mēģinās vēlāk:", type(e).__name__)
+
 def main():
     f = OUT / "das.json"; db = json.loads(f.read_text("utf-8")) if f.exists() else {"ip": {}}
     for e in db["ip"].values():
@@ -320,7 +331,7 @@ def main():
     def vajag(e): return e is None or e.get("v", 1) < 6 or e.get("v", 1) < VERSIJA and not any(p["t"] or p["aadt"] for p in e["l"]) or e["s"] == "err" and e["m"] < 3
     rinda = [x for x in visi if vajag(ip.get(x["id"]))]
     log(f"Ceļu iepirkumi: {len(visi)}, jāapstrādā: {len(rinda)}")
-    beigas = time.time() + LAIKS_MIN * 60; ok = err = nav = 0; eis = Eis()
+    beigas = time.time() + LAIKS_MIN * 60; ok = err = nav = 0; eis = Eis(); pub = time.time()
     for n, x in enumerate(rinda):
         if time.time() > beigas: log("Laika limits. Pārējie nākamajā reizē:", len(rinda) - n); break
         log(f"[{n + 1}/{len(rinda)}] {x['nr']} {x['n'][:80]}")
@@ -334,6 +345,7 @@ def main():
         ip[x["id"]] = dict(nr=x["nr"], s=s, v=VERSIJA, m=ip.get(x["id"], {}).get("m", 0) + 1, l=l); ok += s == "ok"; err += s == "err"
         log(f"    -> {s}", "; ".join(f"{q['road']} {q['from']}-{q['to']} AADT {q['aadt']} {q['t']} t" for q in l))
         saglaba(db)
+        if time.time() - pub > 600: publice(); pub = time.time()
         if n == 4 and err == 5: log("Pirmie pieci iepirkumi neizdevās; pārtraucu."); return 1
     log(f"Gatavs. Atrasti: {ok}, kļūdas: {err}"); return 0
 
