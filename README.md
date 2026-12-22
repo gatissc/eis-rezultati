@@ -5,7 +5,7 @@
 - `arhivs.py`: 2019.–2025. gada dalībnieki un līgumi no data.gov.lv CSV failiem → `data/arh/GGGG-MM.json`.
 - `cenas.py`: 2019.–2025. gada cenas no EIS atvēršanas kopsavilkumiem.
 - `data/das/GGGG.json`: nolasītie AADT, asfalta tonnas un cenas.
-- `.github/workflows/savac.yml`: palaišana reizi stundā; ja jaunu iepirkumu nav, beidz uzreiz, vai ar roku.
+- `.github/workflows/savac.yml`: palaišana reizi dienā (līdz 100 iepirkumiem) vai ar roku. Ja EIS prasa CAPTCHA, savācējs beidz darbu un to neapiet.
 
 ## Uzstādīšana
 1. Izveidojiet GitHub repozitoriju un ielieciet tajā visus failus, arī mapi `.github`.

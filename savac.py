@@ -11,7 +11,7 @@ MAX_MB = int(os.getenv("MAX_MB", "600"))             # lielākus pielikumus izla
 BLIVUMS = 2.5                                        # asfalta blīvums, t/m3
 API = os.getenv("API", "https://data.gov.lv/dati/api/3/action/")
 EIS = os.getenv("EIS", "https://www.eis.gov.lv/EKEIS")
-SLODZE = float(os.getenv("SLODZE", "1"))
+MAX_IEP = int(os.getenv("MAX_IEP", "100"))   # iepirkumi vienā palaišanā (reizi dienā), lai nepārslogotu EIS
 PAUZE = float(os.getenv("PAUZE", "1"))               # pauze starp lejupielādēm, s
 OUT = Path(os.getenv("OUT", Path(__file__).parent / "data"))
 LVC = "40003344207"
@@ -236,20 +236,16 @@ def masivs(t, var):
     return a if isinstance(a, list) else []
 
 class Eis:
-    def __init__(self): self.jauna()
-
-    def jauna(self):
-        """Jauna sesija: EIS veco pēc kāda laika pārtrauc apkalpot."""
+    def __init__(self):
         import requests
         from requests.adapters import HTTPAdapter
         from urllib3.util.retry import Retry
-        self.rq = requests; self.s = requests.Session(); self.tok = ""; self.t0 = time.time()
+        self.rq = requests; self.s = requests.Session(); self.tok = ""
         ad = HTTPAdapter(max_retries=Retry(total=3, connect=3, read=1, backoff_factor=float(os.getenv("ATKARTOT", "8")), status_forcelist=[429, 500, 502, 503, 504], allowed_methods=None, raise_on_status=False))
         self.s.mount("https://", ad); self.s.mount("http://", ad)
         self.s.headers.update({"User-Agent": "Mozilla/5.0 (compatible; eis-rezultati; +https://github.com/gatissc/eis-rezultati)", "Accept-Language": "lv"})
 
     def lapa(self, pid):
-        if time.time() - self.t0 > 900: self.s.close(); self.jauna()
         try: r = self.s.get(f"{EIS}/Supplier/Procurement/{pid}", timeout=(20, 90))
         except (self.rq.ConnectionError, self.rq.Timeout) as e: raise NavSasniedzams(type(e).__name__)
         r.raise_for_status()
@@ -268,11 +264,9 @@ class Eis:
         return a
 
     def datnes(self, pid, d):
-        for pauze in (0, 5, 30):
-            if pauze: time.sleep(pauze * SLODZE); self.jauna(); self.lapa(pid)
-            a = self._datnes(pid, d)
-            if a is not None: return a
-        raise Atteikums(self.pedeja)
+        a = self._datnes(pid, d)
+        if a is None: raise Atteikums(self.pedeja)   # parasti CAPTCHA pēc daudziem dokumentiem: neapejam, beidzam darbu
+        return a
 
     def lejup(self, pid, d, f, kur):
         with self.s.get(f"{EIS}/Document/DownloadDocumentFile", params=dict(Id=d.get("Id") or f.get("DocumentId"), FileId=f.get("Id"),
@@ -394,6 +388,7 @@ def main():
     log(f"Ceļu iepirkumi: {len(visi)}, jāapstrādā: {len(rinda)}")
     beigas = time.time() + LAIKS_MIN * 60; ok = err = nav = nc = 0; eis = Eis(); pub = time.time()
     for n, (x, a, b) in enumerate(rinda):
+        if n >= MAX_IEP: log("Dienas apjoms sasniegts. Pārējie nākamajās dienās:", len(rinda) - n); break
         if time.time() > beigas: log("Laika limits. Pārējie nākamajā reizē:", len(rinda) - n); break
         log(f"[{n + 1}/{len(rinda)}] {x['d'][:4]} {x['nr']} {x['n'][:80]}")
         try: l, kl = viens(eis, x, a, b)
@@ -402,9 +397,7 @@ def main():
             if nav >= 2: log("Beidzu; nākamā palaišana turpinās."); break
             continue
         except Atteikums as e:
-            nav += 1; log("    EIS dokumentus neizsniedz:", e)
-            if nav >= 3: log("Beidzu; nākamā palaišana turpinās."); break
-            continue
+            log("    EIS dokumentus vairs neizsniedz (CAPTCHA vai ierobežojums):", e); log("Beidzu; nākamā palaišana turpinās."); break
         except Exception as e: l, kl, x["cenas"] = [], 1, None; log("    KĻŪDA", type(e).__name__, str(e)[:200])
         nav = 0; g = x["d"][:4]; e = dict(db[g].get(x["id"]) or dict(nr=x["nr"], s="nav", v=0, m=0, l=[]))
         if a:
