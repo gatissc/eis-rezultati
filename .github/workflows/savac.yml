@@ -1,0 +1,25 @@
+name: Savākt darbu apjomu sarakstus
+on:
+  schedule:
+    - cron: "40 3 * * *"
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency: savac
+jobs:
+  savac:
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12", cache: pip }
+      - run: pip install -r requirements.txt && playwright install --with-deps chromium && sudo apt-get install -y poppler-utils p7zip-full
+      - run: python savac.py
+      - name: Saglabāt datus
+        if: always()
+        run: |
+          git config user.name "eis-rezultati"
+          git config user.email "actions@users.noreply.github.com"
+          mkdir -p data && git add data
+          git diff --cached --quiet || (git commit -m "Atjaunoti darbu apjomu dati" && git pull --rebase && git push)
