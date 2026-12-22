@@ -240,6 +240,9 @@ class Eis:
                     o.write(c)
         return n
 
+DIAG = [2]
+def self_diag(): DIAG[0] -= 1; return DIAG[0] >= 0
+
 def viens(eis, x):
     t = eis.lapa(x["id"]); docs = masivs(t, "ActualDocuments_items")
     if docs is None: raise RuntimeError("EIS lapā nav dokumentu saraksta")
@@ -264,6 +267,10 @@ def viens(eis, x):
                 with tempfile.TemporaryDirectory() as td:
                     q = Path(td) / "f"; n = eis.lejup(x["id"], d, f, q)
                     if n > MAXB: log(f"    izlaists, par lielu: {nos}"); continue
+                    gal = q.read_bytes()[:3000] if n < 1e6 else b"PK"
+                    if nos.lower().endswith(("xlsx", "docx", "zip")) and not gal.startswith(b"PK") and self_diag():
+                        log("      ieraksts:", json.dumps(f, ensure_ascii=False)[:1500]); log("      dokuments:", json.dumps(d, ensure_ascii=False)[:900])
+                        log("      atbilde:", n, "B", cl(re.sub(r"<script.*?</script>|<style.*?</style>|<[^>]+>", " ", gal.decode("utf-8", "replace"), flags=re.S))[:600])
                     at = staiga(q, nos)
                 log(f"    {vards[:50]} / {nos[:60]} ({n / 1048576:.1f} MB): saraksti {len(at)}")
                 for p in at:
