@@ -13,7 +13,7 @@ EIS = os.getenv("EIS", "https://www.eis.gov.lv/EKEIS")
 PAUZE = float(os.getenv("PAUZE", "1"))               # pauze starp lejupielādēm, s
 OUT = Path(os.getenv("OUT", Path(__file__).parent / "data"))
 LVC = "40003344207"
-VERSIJA = 3                                          # palielina, kad uzlabo nolasīšanu: tukšos iepirkumus apstrādā no jauna
+VERSIJA = 4                                          # palielina, kad uzlabo nolasīšanu: tukšos iepirkumus apstrādā no jauna
 CELI = re.compile(r"autoceļ|ceļa|ceļu|iel(a|as|u|ām)\b|segum|asfalt|brauktuv|stāvlaukum|velo|ietv|satiksm", re.I)
 MAXB = MAX_MB * 1024 * 1024
 
@@ -190,6 +190,8 @@ class NavSasniedzams(Exception): pass
 IZLAIST = re.compile(r"^\s*(iepirkuma .*)?līgum|vienošan|protokol|ziņojum|apkopojum|atbild|skaidrojum|vēsturisk|ESPD|lēmum|piedāvājumu atvēršan", re.I)
 PRIO = re.compile(r"priekšmeta.*prasīb|apjom|daudzum|tām|DAS|nolikum|uzaicin", re.I)
 
+APJ = re.compile(r"DAS|DDS|apjom|daudzum|tāme|tame|izmaks", re.I)
+
 def masivs(t, var):
     i = t.find(f"var {var} = ")
     if i < 0: return None
@@ -242,16 +244,20 @@ def viens(eis, x):
     t = eis.lapa(x["id"]); docs = masivs(t, "ActualDocuments_items")
     if docs is None: raise RuntimeError("EIS lapā nav dokumentu saraksta")
     docs = [d for d in docs if not d.get("IsRecalled") and not IZLAIST.search(d.get("Title") or "")]
-    docs.sort(key=lambda d: (not PRIO.search(d.get("Title") or ""), d.get("Id") or 0))
+    docs.sort(key=lambda d: (not re.search(r"priekšmeta.*prasīb", d.get("Title") or "", re.I), not PRIO.search(d.get("Title") or ""), d.get("Id") or 0))
     sar, kl = [], 0; SATURS.clear()
     for d in docs:
         vards = cl(d.get("Title"))
         if not x["lvc"] and re.search(r"būvprojekt|rasēj", vards, re.I) and any(p["t"] for p in sar): continue
+        prasibas = bool(re.search(r"priekšmeta.*prasīb", vards, re.I))
+        if not prasibas and any(p.get("pr") for p in sar): break      # saraksts jau ir; projekta arhīvus nelejupielādē
         try: ff = eis.datnes(x["id"], d)
         except Exception as e: kl += 1; log("    KĻŪDA", vards[:60], type(e).__name__, str(e)[:120]); continue
         for f in ff:
-            nos = cl(f.get("Title")) or "datne"
-            SATURS.append("* " + vards[:40] + " / " + nos)
+            pilns = cl(f.get("Title")) or "datne"          # EIS veidnēm: "Darbu apjomu saraksta veidne (DAS.xlsx)"
+            SATURS.append("* " + vards[:40] + " / " + pilns)
+            nos = m[1] if (m := re.search(r"\(((?:[^()]|\([^()]*\))*\.\w{2,5})\)\s*$", pilns)) else pilns
+            if prasibas and not APJ.search(pilns): continue
             if not re.search(r"\.(xlsx|xlsm|xls|docx|zip|edoc|asice|7z|rar|pdf)$", nos, re.I): continue
             if nos.lower().endswith(".pdf") and not VARDS.search(nos): continue
             try:
@@ -263,13 +269,16 @@ def viens(eis, x):
                 for p in at:
                     m = re.search(r"(\d+)\s*\.\s*(?:iepirkuma\s+)?da[ļl]", vards + " / " + nos + " / " + p.pop("path", ""), re.I)
                     if m: p["lot"] = int(m[1])
-                    p["dd"] = d.get("Id") or 0; sar.append(p)
+                    p["dd"] = d.get("Id") or 0
+                    if prasibas and (p["t"] or p["road"]): p["pr"] = 1
+                    sar.append(p)
             except Exception as e: kl += 1; log("    KĻŪDA", nos[:60], type(e).__name__, str(e)[:120])
             time.sleep(PAUZE)
     if not any(p["t"] for p in sar) and x["lvc"]:
         w = [q for q in SATURS if q.startswith("*") or VARDS.search(q.rsplit("/", 1)[-1])]
         for q in (w if len(w) > 12 else SATURS)[:30]: log("      ·", q[:170])
     sar.sort(key=lambda p: p.pop("dd"))
+    for p in sar: p.pop("pr", None)
     return atlasi(sar), kl
 
 def saglaba(db):
