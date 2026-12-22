@@ -52,7 +52,7 @@ details{margin:14px 0 40px;color:var(--mut);max-width:900px}summary{cursor:point
 <p>Kolonnā "Iegūst līgumu": ja līgums jau piešķirts vai noslēgts, "Jā" ir tam, kurš to ieguvis, neatkarīgi no cenas. Ja līguma vēl nav, "Jā, prognoze" ir zemākajai cenai. Pārtrauktos un bez rezultāta izbeigtos iepirkumos vai daļās uzvarētāja nav.</p>
 <p>Nozari nosaka pēc iepirkuma galvenā CPV koda pirmajiem cipariem. Kodus var mainīt laukā "CPV kodi". Ja pasūtītājs norādījis citu galveno kodu, iepirkums šajā filtrā neparādīsies.</p>
 <p>Zīme "!" nozīmē, ka cena jāpārbauda EIS: laukā norādītas vairākas cenas, vienības cena vai neskaidrs nosaukums. Piedāvājumu cenas portālā ir no 2026. gada; 2024. un 2025. gadam redzami dalībnieki un līgumu summas. Vēl vecāki gadi portālā ir nepilnīgi, tāpēc tos nevar izvēlēties.</p>
-<p>AADT (vidējā diennakts intensitāte) un asfalta apjomu katru nakti automātiski nolasa no darbu apjomu sarakstiem EIS pielikumos. Ja sarakstā AADT nav, lauks ir tukšs.</p>
+<p>AADT (vidējā diennakts intensitāte) un asfalta apjomu automātiski nolasa no darbu apjomu sarakstiem EIS pielikumos. Ja sarakstā AADT nav, lauks ir tukšs.</p>
 <p>Asfalta tonnas aprēķina no jaunbūvējamām asfalta kārtām: m² × biezums × 2,5 t/m³, un tām pieskaita apjomus, kas sarakstā jau doti tonnās. Demontāžu, frēzēšanu, bedrīšu un plaisu remontu neieskaita. Uzbraucot ar peli uz skaitļa, redzams aprēķins pa kārtām. Ja iepirkumam ir vairāki saraksti, tonnas summē, bet šķirošanai un Excel failā izmanto lielāko AADT.</p>
 <p>Pasūtītāja tipu nosaka pēc nosaukuma un reģistrācijas numura. Ja tas nav pareizs, izvēlieties citu tieši tabulā; izvēle paliek šajā pārlūkā.</p></details></main>
 <script>
@@ -190,10 +190,12 @@ async function load(){const my=++run,y=+$('y').value,m=+$('m').value;$('go').dis
     ROWS=all;for(const r of ROWS)setType(r);applyDas();const o=$('sf').value,sl=[...new Set(ROWS.map(r=>r.st).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'lv'));$('sf').replaceChildren(new Option('Visi',''),...sl.map(x=>new Option(x,x)));$('sf').value=sl.includes(o)?o:'';$('fcl').replaceChildren(...[...new Set(ROWS.map(r=>r.c))].sort((a,b)=>a.localeCompare(b,'lv')).map(x=>new Option('',x)));msg('');
   }catch(e){if(my===run)msg(e.message+'. Ja lapa atvērta čata vai e-pasta priekšskatījumā, lejupielādējiet failu un atveriet to pārlūkā (Chrome vai Edge). Citādi pārbaudiet internetu un spiediet Atlasīt vēlreiz.',1);}
   finally{if(my===run){$('go').disabled=false;draw()}}}
-/* ---- AADT un asfalta tonnas: data/das.js katru dienu sagatavo GitHub darbs ---- */
+/* ---- AADT un asfalta tonnas: data/das.js sagatavo GitHub darbs ---- */
 let DB={ip:{}};
 const n0=x=>x.toLocaleString('lv-LV'),kms=s=>(String(s??'').match(/\d+(?:[.,]\d+)?/g)||[]).map(x=>+x.replace(',','.'));
-const loadDas=()=>new Promise(ok=>{const s=document.createElement('script');s.src='data/das.js?'+Date.now();s.onload=()=>{if(window.EIS_DAS)DB=window.EIS_DAS;ok()};s.onerror=ok;document.head.append(s)});
+const RAW='https://raw.githubusercontent.com/gatissc/eis-rezultati/main/data/das.json';
+const loadDas=async()=>{try{const r=await fetch(RAW,{cache:'no-cache'});if(r.ok){DB=await r.json();return}}catch(e){}await loadLocal()};
+const loadLocal=()=>new Promise(ok=>{const s=document.createElement('script');s.src='data/das.js?'+Date.now();s.onload=()=>{if(window.EIS_DAS)DB=window.EIS_DAS;ok()};s.onerror=ok;document.head.append(s)});
 function lotFit(p,tx){if(!p.road||!new RegExp('(^|[^A-ZĀ-Ž0-9])'+p.road.replace(/[^A-Z0-9]/g,'')+'(?![0-9])').test(tx.toUpperCase()))return false;
   const k=kms(tx.replace(/(^|[^A-Za-z])[APV]\d+/g,' ')),q=[...kms(p.from),...kms(p.to)];return q.length>0&&q.every(x=>k.some(y=>Math.abs(x-y)<.0501))}
 function applyDas(){const lots=new Map,memo=new Map;for(const r of ROWS){const m=r.lot.match(/^(\d+)\. daļa/);if(m){if(!lots.has(r.id))lots.set(r.id,new Map);lots.get(r.id).set(+m[1],r.lot)}}

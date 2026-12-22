@@ -1,6 +1,6 @@
 """Savāc darbu apjomu sarakstus no EIS pielikumiem un saglabā AADT un asfalta tonnas failā data/das.js.
 Katru iepirkumu apstrādā vienu reizi; kļūdas gadījumā mēģina vēl divas reizes nākamajās dienās."""
-import datetime as dt, io, json, os, re, subprocess, sys, tempfile, time, urllib.parse, urllib.request, zipfile
+import datetime as dt, html, io, json, os, re, subprocess, sys, tempfile, time, urllib.parse, urllib.request, zipfile
 from pathlib import Path
 import openpyxl
 
@@ -9,7 +9,8 @@ LAIKS_MIN = float(os.getenv("LAIKS_MIN", "100"))     # vienas palaišanas laika 
 MAX_MB = int(os.getenv("MAX_MB", "600"))             # lielākus pielikumus izlaiž
 BLIVUMS = 2.5                                        # asfalta blīvums, t/m3
 API = os.getenv("API", "https://data.gov.lv/dati/api/3/action/")
-EIS = os.getenv("EIS", "https://www.eis.gov.lv/EKEIS/Supplier/Procurement/")
+EIS = os.getenv("EIS", "https://www.eis.gov.lv/EKEIS")
+PAUZE = float(os.getenv("PAUZE", "1"))               # pauze starp lejupielādēm, s
 OUT = Path(os.getenv("OUT", Path(__file__).parent / "data"))
 LVC = "40003344207"
 CELI = re.compile(r"autoceļ|ceļa|ceļu|iel(a|as|u|ām)\b|segum|asfalt|brauktuv|stāvlaukum|velo|ietv|satiksm", re.I)
@@ -171,50 +172,88 @@ def atlasi(l):
     return r
 
 # ---------- EIS ----------
-IKONA = ".grid-document-file-download-icon"
-def dokumenti(pg):
-    return pg.evaluate("""s=>[...document.querySelectorAll('tr')].filter(r=>r.querySelector(s)).map(r=>[...r.cells].map(c=>c.innerText.trim()))""", IKONA)
+class NavSasniedzams(Exception): pass
 
-def viens(pg, x):
-    pg.goto(EIS + x["id"], wait_until="domcontentloaded", timeout=90000)
-    pg.wait_for_selector(IKONA, state="attached", timeout=60000); pg.wait_for_timeout(1500)
-    dls = []; pg.on("download", lambda d: dls.append(d))
-    pg.context.on("page", lambda q: q.on("download", lambda d: dls.append(d)))   # ja lejupielāde atveras jaunā cilnē
-    sar, kluda, redz = [], 0, set()
-    for _ in range(10):
-        docs = dokumenti(pg)
-        for k, c in enumerate(docs):
-            veids, vards = c[0], c[3] if len(c) > 3 else ""
-            dkey = "|".join(c)
-            if dkey in redz or not veids.lower().startswith("iepirkuma dokument") or re.search(r"priekšmeta.*prasības, \d+\.versija", vards, re.I): continue
-            redz.add(dkey)
+IZLAIST = re.compile(r"^\s*(iepirkuma .*)?līgum|vienošan|protokol|ziņojum|apkopojum|atbild|skaidrojum|priekšmeta.*prasības, \d+\.versija|ESPD|lēmum", re.I)
+PRIO = re.compile(r"apjom|daudzum|tām|DAS|nolikum|uzaicin", re.I)
+
+def masivs(t, var):
+    i = t.find(f"var {var} = ")
+    if i < 0: return None
+    try: a = json.JSONDecoder().raw_decode(t[i + len(var) + 7:])[0]
+    except ValueError: return None
+    return a if isinstance(a, list) else []
+
+class Eis:
+    def __init__(self):
+        import requests
+        from requests.adapters import HTTPAdapter
+        from urllib3.util.retry import Retry
+        self.rq = requests; self.s = requests.Session(); self.tok = ""
+        ad = HTTPAdapter(max_retries=Retry(total=3, connect=3, read=1, backoff_factor=float(os.getenv("ATKARTOT", "8")), status_forcelist=[429, 500, 502, 503, 504], allowed_methods=None, raise_on_status=False))
+        self.s.mount("https://", ad); self.s.mount("http://", ad)
+        self.s.headers.update({"User-Agent": "Mozilla/5.0 (compatible; eis-rezultati; +https://github.com/gatissc/eis-rezultati)", "Accept-Language": "lv"})
+
+    def lapa(self, pid):
+        try: r = self.s.get(f"{EIS}/Supplier/Procurement/{pid}", timeout=(20, 90))
+        except (self.rq.ConnectionError, self.rq.Timeout) as e: raise NavSasniedzams(type(e).__name__)
+        r.raise_for_status()
+        for tag in re.findall(r"<input[^>]+>", r.text):
+            if '__RequestVerificationToken' in tag and (m := re.search(r'value="([^"]+)"', tag)): self.tok = html.unescape(m[1])
+        return r.text
+
+    def datnes(self, pid, d):
+        body = dict(Id=d.get("Id"), FileId=None, DocumentLinkTypeCode=d.get("DocumentLinkTypeCode") or "PRCDOC", ParentObjectTypeCode="", ParentId=None,
+                    ParentIdentifier=None, ProcurementIdentifier=str(pid), StageIdentifier=None)
+        r = self.s.post(f"{EIS}/Document/ViewDocument", json=body, timeout=(20, 90),
+                        headers={"X-Requested-With": "XMLHttpRequest", "Referer": f"{EIS}/Supplier/Procurement/{pid}", "__RequestVerificationToken": self.tok})
+        r.raise_for_status()
+        a = masivs(r.text, "ViewDocumentModel_Files_items")
+        if a is None: raise RuntimeError("nav datņu saraksta")
+        return a
+
+    def lejup(self, pid, d, f, kur):
+        with self.s.get(f"{EIS}/Document/DownloadDocumentFile", params=dict(Id=f.get("DocumentId") or d.get("Id"), FileId=f.get("Id"),
+                        DocumentLinkTypeCode=d.get("DocumentLinkTypeCode") or "PRCDOC", ProcurementIdentifier=str(pid)), timeout=(20, 240), stream=True) as r:
+            r.raise_for_status(); n = int(r.headers.get("content-length") or 0)
+            if n > MAXB: return n
+            n = 0
+            with open(kur, "wb") as o:
+                for c in r.iter_content(1 << 18):
+                    n += len(c)
+                    if n > MAXB: return n
+                    o.write(c)
+        return n
+
+def viens(eis, x):
+    t = eis.lapa(x["id"]); docs = masivs(t, "ActualDocuments_items")
+    if docs is None: raise RuntimeError("EIS lapā nav dokumentu saraksta")
+    docs = [d for d in docs if not d.get("IsRecalled") and not IZLAIST.search(d.get("Title") or "")]
+    docs.sort(key=lambda d: (not PRIO.search(d.get("Title") or ""), d.get("Id") or 0))
+    sar, kl = [], 0
+    for d in docs:
+        vards = cl(d.get("Title"))
+        if not x["lvc"] and re.search(r"būvprojekt|rasēj", vards, re.I) and any(p["t"] for p in sar): continue
+        try: ff = eis.datnes(x["id"], d)
+        except Exception as e: kl += 1; log("    KĻŪDA", vards[:60], type(e).__name__, str(e)[:120]); continue
+        for f in ff:
+            nos = cl(f.get("Title")) or "datne"
+            if not re.search(r"\.(xlsx|xlsm|xls|zip|edoc|asice|7z|rar|pdf)$", nos, re.I): continue
+            if nos.lower().endswith(".pdf") and not VARDS.search(nos): continue
             try:
-                dls.clear(); pg.evaluate("([s,k])=>[...document.querySelectorAll('tr')].filter(r=>r.querySelector(s))[k].querySelector(s).click()", [IKONA, k])
-                gaida = time.time() + 180
-                while not dls:
-                    if time.time() > gaida: raise TimeoutError("lejupielāde nesākās")
-                    pg.wait_for_timeout(300)
-                dl = dls[0]
                 with tempfile.TemporaryDirectory() as td:
-                    f = Path(td) / "f"; dl.save_as(f); mb = f.stat().st_size / 1048576
-                    dl.delete()
-                    at = staiga(f, dl.suggested_filename) if f.stat().st_size <= MAXB else []
-                log(f"    {vards[:60]} ({dl.suggested_filename}, {mb:.1f} MB): saraksti {len(at)}")
-                when = re.search(r"(\d\d)\.(\d\d)\.(\d{4}) ?(\S*)", c[2] if len(c) > 2 else "")
+                    q = Path(td) / "f"; n = eis.lejup(x["id"], d, f, q)
+                    if n > MAXB: log(f"    izlaists, par lielu: {nos}"); continue
+                    at = staiga(q, nos)
+                log(f"    {vards[:50]} / {nos[:60]} ({n / 1048576:.1f} MB): saraksti {len(at)}")
                 for p in at:
-                    m = re.search(r"(\d+)\s*\.\s*(?:iepirkuma\s+)?daļ", vards + " / " + p.pop("path", ""), re.I)
+                    m = re.search(r"(\d+)\s*\.\s*(?:iepirkuma\s+)?da[ļl]", vards + " / " + nos + " / " + p.pop("path", ""), re.I)
                     if m: p["lot"] = int(m[1])
-                    p["dd"] = when[3] + when[2] + when[1] + when[4] if when else ""
-                    sar.append(p)
-            except Exception as e:
-                kluda += 1; log("    KĻŪDA", vards[:60], type(e).__name__, str(e)[:160].replace("\n", " "))
-            time.sleep(1.5)
-        nx = pg.locator("[id$=footer-next-page]:visible:enabled")
-        if not nx.count(): break
-        nx.last.click(); pg.wait_for_timeout(2500)
-        if dokumenti(pg) == docs: break
+                    p["dd"] = d.get("Id") or 0; sar.append(p)
+            except Exception as e: kl += 1; log("    KĻŪDA", nos[:60], type(e).__name__, str(e)[:120])
+            time.sleep(PAUZE)
     sar.sort(key=lambda p: p.pop("dd"))
-    return atlasi(sar), kluda
+    return atlasi(sar), kl
 
 def saglaba(db):
     OUT.mkdir(parents=True, exist_ok=True)
@@ -224,28 +263,25 @@ def saglaba(db):
         q = OUT / (n + ".tmp"); q.write_text(s, "utf-8"); q.replace(OUT / n)
 
 def main():
-    from playwright.sync_api import sync_playwright
     f = OUT / "das.json"; db = json.loads(f.read_text("utf-8")) if f.exists() else {"ip": {}}
-    visi = iepirkumi(); ip = db["ip"]
+    ip = db["ip"]; visi = iepirkumi()
     rinda = [x for x in visi if x["id"] not in ip or ip[x["id"]]["s"] == "err" and ip[x["id"]]["m"] < 3]
     log(f"Ceļu iepirkumi: {len(visi)}, jāapstrādā: {len(rinda)}")
-    beigas = time.time() + LAIKS_MIN * 60; ok = err = 0
-    with sync_playwright() as p:
-        b = p.chromium.launch()
-        for n, x in enumerate(rinda):
-            if time.time() > beigas: log("Laika limits. Pārējie nākamajā reizē:", len(rinda) - n); break
-            log(f"[{n + 1}/{len(rinda)}] {x['nr']} {x['n'][:80]}")
-            ctx = b.new_context(accept_downloads=True, locale="lv-LV"); m = ip.get(x["id"], {}).get("m", 0) + 1
-            try: l, kl = viens(ctx.new_page(), x)
-            except Exception as e: l, kl = [], 1; log("    KĻŪDA", type(e).__name__, str(e)[:200].replace("\n", " "))
-            finally: ctx.close()
-            s = "ok" if l else "err" if kl else "nav"
-            ip[x["id"]] = dict(nr=x["nr"], s=s, m=m, l=l); ok += s == "ok"; err += s == "err"
-            log(f"    -> {s}", "; ".join(f"{q['road']} {q['from']}-{q['to']} AADT {q['aadt']} {q['t']} t" for q in l))
-            saglaba(db)
-            if n == 4 and err == 5: log("Pirmie pieci iepirkumi neizdevās; pārtraucu."); break
-        b.close()
-    saglaba(db); log(f"Gatavs. Atrasti: {ok}, kļūdas: {err}")
-    return 1 if err and not ok and err == min(len(rinda), 5) else 0
+    beigas = time.time() + LAIKS_MIN * 60; ok = err = nav = 0; eis = Eis()
+    for n, x in enumerate(rinda):
+        if time.time() > beigas: log("Laika limits. Pārējie nākamajā reizē:", len(rinda) - n); break
+        log(f"[{n + 1}/{len(rinda)}] {x['nr']} {x['n'][:80]}")
+        try: l, kl = viens(eis, x)
+        except NavSasniedzams as e:
+            nav += 1; log("    EIS nav sasniedzams:", e)
+            if nav >= 2: log("Beidzu; nākamā palaišana turpinās."); break
+            continue
+        except Exception as e: l, kl = [], 1; log("    KĻŪDA", type(e).__name__, str(e)[:200])
+        nav = 0; s = "ok" if l else "err" if kl else "nav"
+        ip[x["id"]] = dict(nr=x["nr"], s=s, m=ip.get(x["id"], {}).get("m", 0) + 1, l=l); ok += s == "ok"; err += s == "err"
+        log(f"    -> {s}", "; ".join(f"{q['road']} {q['from']}-{q['to']} AADT {q['aadt']} {q['t']} t" for q in l))
+        saglaba(db)
+        if n == 4 and err == 5: log("Pirmie pieci iepirkumi neizdevās; pārtraucu."); return 1
+    log(f"Gatavs. Atrasti: {ok}, kļūdas: {err}"); return 0
 
 if __name__ == "__main__": sys.exit(main())

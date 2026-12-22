@@ -1,8 +1,8 @@
 # EIS iepirkumu rezultāti
 
 - `index.html`: lapa ar piedāvājumiem, zemākajām cenām, AADT, asfalta tonnām un Excel eksportu.
-- `savac.py`: katru nakti EIS pielikumos atrod darbu apjomu sarakstus un atjauno `data/das.js`.
-- `.github/workflows/savac.yml`: palaišana pēc grafika (03:40 UTC) vai ar roku.
+- `savac.py`: EIS pielikumos atrod darbu apjomu sarakstus un atjauno `data/das.js`.
+- `.github/workflows/savac.yml`: palaišana reizi stundā; ja jaunu iepirkumu nav, beidz uzreiz, vai ar roku.
 
 ## Uzstādīšana
 1. Izveidojiet GitHub repozitoriju un ielieciet tajā visus failus, arī mapi `.github`.
