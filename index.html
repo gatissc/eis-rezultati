@@ -222,7 +222,7 @@ function applyDas(){const lots=new Map,memo=new Map;for(const r of ROWS){const m
       const mx=f=>Math.max(0,...l.map(p=>p[f]||0))||null;
       m={aadt:mx('aadt'),at:[...new Set(l.filter(p=>p.aadt).map(p=>p.aadt))].sort((a,b)=>b-a).map(n0).join('; '),heavy:mx('heavy'),asf:l.reduce((a,p)=>a+p.t,0)||null,
         ds:l.length?(all?'visam iepirkumam':''):!e?(/^(45233|45221)/.test(r.cpv)&&r.t.slice(6)>=2019?'vēl nav nolasīts':''):e.s==='nav'||e.s==='ok'?'nav sarakstā':'neizdevās nolasīt',
-        chk:l.some(p=>p.pdf||p.miss.length||!p.road),
+        chk:l.some(p=>p.pdf||p.apr||p.miss.length||!p.road),
         dtip:l.map(p=>(p.road?p.road+' '+p.from+' – '+p.to+' km. ':'')+'AADT: '+(p.ar||'nav')+'\n'+p.det.join('\n')+(p.miss.length?'\nNav biezuma, nav ieskaitīts: '+p.miss.join('; '):'')+(p.pdf?'\nNolasīts no PDF, pārbaudiet':'')+'\nFails: '+p.file).join('\n\n')};memo.set(k,m)}
     Object.assign(r,m)}}
 const ovk=r=>r.breg+'|'+r.buyer;

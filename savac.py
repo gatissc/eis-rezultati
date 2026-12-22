@@ -6,16 +6,17 @@ import openpyxl
 import arhivs, cenas
 
 NO_GADA = int(os.getenv("NO_GADA", "2019"))          # no kura termiņa gada vākt
-LAIKS_MIN = float(os.getenv("LAIKS_MIN", "45"))     # vienas palaišanas laika limits
+LAIKS_MIN = float(os.getenv("LAIKS_MIN", "110"))     # vienas palaišanas laika limits
 MAX_MB = int(os.getenv("MAX_MB", "600"))             # lielākus pielikumus izlaiž
 BLIVUMS = 2.5                                        # asfalta blīvums, t/m3
 API = os.getenv("API", "https://data.gov.lv/dati/api/3/action/")
 EIS = os.getenv("EIS", "https://www.eis.gov.lv/EKEIS")
+SLODZE = float(os.getenv("SLODZE", "1"))
 PAUZE = float(os.getenv("PAUZE", "1"))               # pauze starp lejupielādēm, s
 OUT = Path(os.getenv("OUT", Path(__file__).parent / "data"))
 LVC = "40003344207"
 CV = 1                                               # cenu nolasīšanas versija
-VERSIJA = 6                                          # palielina, kad uzlabo nolasīšanu: tukšos iepirkumus apstrādā no jauna
+VERSIJA = 7                                          # palielina, kad uzlabo nolasīšanu: tukšos iepirkumus apstrādā no jauna
 CELI = re.compile(r"autoceļ|ceļa|ceļu|iel(a|as|u|ām)\b|segum|asfalt|brauktuv|stāvlaukum|velo|ietv|satiksm", re.I)
 MAXB = MAX_MB * 1024 * 1024
 
@@ -74,50 +75,65 @@ NE = re.compile(r"demont|frēz|bedr|plais|zāģ|griez|savienoj|apstrād|gruntē|
 JA = re.compile(r"būvniec|izbūv|ieklāš|labošan|izlīdzin|uzklāš|remont|ierīkoš", re.I)
 BIEZ = re.compile(r"(\d+(?:[.,]\d+)?)\s*(cm|mm)(?![²2a-zā-ž])", re.I)
 
-def karta(n, u, q):
+def karta(n, u, q, bez_verba=False):
     """None = nav asfalta kārta; (tonnas vai None, apraksts)"""
-    if not n or not q or q <= 0 or not ASF.search(n) or NE.search(n) or not JA.search(n): return None
-    u = u.lower().replace("²", "2").replace("³", "3").strip(". ")
+    if not n or not q or q <= 0 or not ASF.search(n) or NE.search(n) or bool(JA.search(n)) == bez_verba: return None
+    if bez_verba and NE2.search(n): return None
+    u = u.lower().replace("²", "2").replace("³", "3").replace(" ", "").strip(".")
     x = None
-    if u in ("t", "tn", "tonnas"): x = q
-    elif u == "m3": x = q * BLIVUMS
-    elif u == "m2":
-        m = BIEZ.search(n)
-        if m: x = q * float(m[1].replace(",", ".")) / (100 if m[2].lower() == "cm" else 1000) * BLIVUMS
+    if u in ("t", "tn", "tonnas", "tonna"): x = q
+    elif u in ("m3", "kub.m"): x = q * BLIVUMS
+    elif u in ("m2", "kv.m"):
+        b = [float(m[1].replace(",", ".")) / (100 if m[2].lower() == "cm" else 1000) for m in BIEZ.finditer(n)]
+        if b: x = q * b[0] * BLIVUMS
     return x, n
+
+NE2 = re.compile(r"nojauk|izlauz|noņem|utiliz|transport|izved|emulsij|salaidum|malu|drup|atgūt|reciklē|pamatn|šķemb|ģeorež|ģeotekst|uzmav|lūk|aku ", re.I)
+G_N, G_U, G_Q = re.compile(r"nosaukum|apraksts|darb\w* veid|izmaks\w* veid", re.I), re.compile(r"mērv|mēra vien|^vien(ība|\.)?$", re.I), re.compile(r"apjom|daudz|^skaits$", re.I)
+def galvene(rows, i):
+    """Kolonnas pēc galvenes, kas var būt arī divās vai trīs rindās."""
+    c = {}
+    for r in rows[i:i + 3]:
+        for j, x in enumerate(r):
+            x = cl(x).replace("- ", "").replace("-", "")
+            if not x or len(x) > 60: continue
+            if G_U.search(x): c.setdefault("u", j)
+            elif G_Q.search(x): c.setdefault("q", j)
+            elif G_N.search(x): c.setdefault("n", j)
+    return c if len(c) == 3 and len(set(c.values())) == 3 else None
 
 IZL = []
 def lapa(rows, fails):
-    h, hr, c = {}, None, {}
-    for i, r in enumerate(rows):
+    h, hr, c = {}, None, None
+    for i, r in enumerate(rows[:400]):
         a, t = cl(r[0]) if r else "", [cl(x) for x in r]
         v = next((x for x in t[1:] if x), "")
         for k, p in dict(road=r"ceļa numurs", name=r"ceļa nosaukums", **{"from": r"km no", "to": r"km līdz"}, hr=r"AADT\s*j?\s*,?\s*kravas", ar=r"AADT\s*$").items():
             if re.match(p, a, re.I): h[k] = v
-        if any(re.search(r"mērvien", x, re.I) for x in t) and any(re.search(r"apjoms|daudzums", x, re.I) for x in t):
-            hr = i
-            for j, x in enumerate(t):
-                if re.search(r"nosaukums", x, re.I): c.setdefault("n", j)
-                elif re.search(r"mērvien", x, re.I): c.setdefault("u", j)
-                elif re.search(r"apjoms|daudzums", x, re.I): c.setdefault("q", j)
-            break
-    if hr is None or len(c) < 3: return None
-    s, det, miss = 0, [], []
+        if any(G_U.search(x.replace("-", "")) for x in t if len(x) < 60) and (c := galvene(rows, i)): hr = i; break
+    if hr is None: return None
+    s, det, miss, bez = 0, [], [], []
+    def pieliec(k, u, q):
+        nonlocal s
+        s += k[0]; det.append(re.sub(" būvniecība", "", k[1], flags=re.I) + f": {lv(q)} {u}" + ("" if u.lower() == "t" else f" ≈ {lv(k[0])} t"))
     for r in rows[hr + 1:]:
         if len(r) <= max(c.values()): continue
         n, u, q = cl(r[c["n"]]), cl(r[c["u"]]), num(r[c["q"]])
         k = karta(n, u, q)
-        if not k:
-            if q and re.search(r"asfalt|bitum|(^|\s)(AC|SMA)\s?\d|segum|virsmas", n, re.I): IZL.append(f"{n[:110]} | {u} | {lv(q)}")
-            continue
-        if k[0] is None: miss.append(n)
-        else:
-            s += k[0]
-            det.append(re.sub(" būvniecība", "", n, flags=re.I) + f": {lv(q)} {u}" + ("" if u.lower() == "t" else f" ≈ {lv(k[0])} t"))
+        if k:
+            if k[0] is None: miss.append(n)
+            else: pieliec(k, u, q)
+        elif (k := karta(n, u, q, True)) and k[0]: bez.append((k, u, q))
+        elif q and ASF.search(n): IZL.append(f"{n[:110]} | {u} | {lv(q)}")
+    apr = 0
+    if not s and bez:   # tāmes bez darbības vārda: kārtas m2; materiālu rindas (t) tikai tad, ja kārtu nav, lai neskaitītu divreiz
+        m2 = [x for x in bez if x[1].lower().replace("²", "2").startswith("m2")]
+        for x in m2 or bez: pieliec(*x)
+        apr = 1
     if not re.match(r"[APV]\s*\d", h.get("road", ""), re.I): h = {k: v for k, v in h.items() if k in ("ar", "hr") and aadt(v)}
     if not (aadt(h.get("ar")) or s or miss): return None
-    return dict(file=fails, road=re.sub(r"\s", "", h.get("road", "")).upper(), name=h.get("name", ""), **{"from": h.get("from", ""), "to": h.get("to", "")},
-                aadt=aadt(h.get("ar")), ar=h.get("ar", ""), heavy=aadt(h.get("hr")), hr=h.get("hr", ""), t=round(s), det=det, miss=miss)
+    return dict(file=fails, road=re.sub(r"^([APV])0+(?=\d)", r"\1", re.sub(r"\s", "", h.get("road", "")).upper()), name=h.get("name", ""), **{"from": h.get("from", ""), "to": h.get("to", "")},
+                aadt=aadt(h.get("ar")), ar=h.get("ar", ""), heavy=aadt(h.get("hr")), hr=h.get("hr", ""), t=round(s), det=det, miss=miss, **({"apr": 1} if apr else {}))
 
 def xlsx(buf, f):
     wb = openpyxl.load_workbook(io.BytesIO(buf), data_only=True, read_only=True)
@@ -205,6 +221,7 @@ def atlasi(l):
 
 # ---------- EIS ----------
 class NavSasniedzams(Exception): pass
+class Atteikums(Exception): pass          # EIS lapa atveras, bet dokumentus neizsniedz
 
 IZLAIST = re.compile(r"^\s*(iepirkuma .*)?līgum|vienošan|protokol|ziņojum|apkopojum|atbild|skaidrojum|vēsturisk|ESPD|lēmum|piedāvājumu atvēršan", re.I)
 PRIO = re.compile(r"priekšmeta.*prasīb|apjom|daudzum|tām|DAS|nolikum|uzaicin", re.I)
@@ -219,16 +236,20 @@ def masivs(t, var):
     return a if isinstance(a, list) else []
 
 class Eis:
-    def __init__(self):
+    def __init__(self): self.jauna()
+
+    def jauna(self):
+        """Jauna sesija: EIS veco pēc kāda laika pārtrauc apkalpot."""
         import requests
         from requests.adapters import HTTPAdapter
         from urllib3.util.retry import Retry
-        self.rq = requests; self.s = requests.Session(); self.tok = ""
+        self.rq = requests; self.s = requests.Session(); self.tok = ""; self.t0 = time.time()
         ad = HTTPAdapter(max_retries=Retry(total=3, connect=3, read=1, backoff_factor=float(os.getenv("ATKARTOT", "8")), status_forcelist=[429, 500, 502, 503, 504], allowed_methods=None, raise_on_status=False))
         self.s.mount("https://", ad); self.s.mount("http://", ad)
         self.s.headers.update({"User-Agent": "Mozilla/5.0 (compatible; eis-rezultati; +https://github.com/gatissc/eis-rezultati)", "Accept-Language": "lv"})
 
     def lapa(self, pid):
+        if time.time() - self.t0 > 900: self.s.close(); self.jauna()
         try: r = self.s.get(f"{EIS}/Supplier/Procurement/{pid}", timeout=(20, 90))
         except (self.rq.ConnectionError, self.rq.Timeout) as e: raise NavSasniedzams(type(e).__name__)
         r.raise_for_status()
@@ -236,15 +257,22 @@ class Eis:
             if '__RequestVerificationToken' in tag and (m := re.search(r'value="([^"]+)"', tag)): self.tok = html.unescape(m[1])
         return r.text
 
-    def datnes(self, pid, d):
+    def _datnes(self, pid, d):
         body = dict(Id=d.get("Id"), FileId=None, DocumentLinkTypeCode=d.get("DocumentLinkTypeCode") or "PRCDOC", ParentObjectTypeCode="", ParentId=None,
                     ParentIdentifier=None, ProcurementIdentifier=str(pid), StageIdentifier=None)
         r = self.s.post(f"{EIS}/Document/ViewDocument", json=body, timeout=(20, 90),
                         headers={"X-Requested-With": "XMLHttpRequest", "Referer": f"{EIS}/Supplier/Procurement/{pid}", "__RequestVerificationToken": self.tok})
         r.raise_for_status()
         a = masivs(r.text, "ViewDocumentModel_Files_items")
-        if a is None: raise RuntimeError("nav datņu saraksta")
+        if a is None: self.pedeja = cl(re.sub(r"<script.*?</script>|<style.*?</style>|<[^>]+>", " ", r.text, flags=re.S))[:200]
         return a
+
+    def datnes(self, pid, d):
+        for pauze in (0, 5, 30):
+            if pauze: time.sleep(pauze * SLODZE); self.jauna(); self.lapa(pid)
+            a = self._datnes(pid, d)
+            if a is not None: return a
+        raise Atteikums(self.pedeja)
 
     def lejup(self, pid, d, f, kur):
         with self.s.get(f"{EIS}/Document/DownloadDocumentFile", params=dict(Id=d.get("Id") or f.get("DocumentId"), FileId=f.get("Id"),
@@ -272,6 +300,7 @@ def nolasi_cenas(eis, x, docs):
                 if not re.search(r"\.docx$", cl(f.get("Title")), re.I): continue
                 with tempfile.TemporaryDirectory() as td:
                     q = Path(td) / "c"; eis.lejup(x["id"], d, f, q); out += cenas.cenas(q.read_bytes())
+        except Atteikums: raise
         except Exception as e: sl += 1; log("    cenas: KĻŪDA", type(e).__name__, str(e)[:120])
     return None if sl and not out else out
 
@@ -289,6 +318,7 @@ def viens(eis, x, das=True, cen=False):
         prasibas = bool(re.search(r"priekšmeta.*prasīb", vards, re.I))
         if not prasibas and any(p.get("pr") for p in sar): break      # saraksts jau ir; projekta arhīvus nelejupielādē
         try: ff = eis.datnes(x["id"], d)
+        except Atteikums: raise
         except Exception as e: kl += 1; log("    KĻŪDA", vards[:60], type(e).__name__, str(e)[:120]); continue
         for f in ff:
             pilns = cl(f.get("Title")) or "datne"          # EIS veidnēm: "Darbu apjomu saraksta veidne (DAS.xlsx)"
@@ -343,7 +373,7 @@ def publice():
         if subprocess.run(g + ["diff", "--cached", "--quiet"], timeout=60).returncode == 0: return
         for a in (["commit", "-m", "Atjaunoti darbu apjomu dati"], ["pull", "--rebase"], ["push"]): subprocess.run(g + a, check=True, capture_output=True, timeout=120)
         log("    (dati publicēti)")
-    except Exception as e: log("    publicēt neizdevās, mēģinās vēlāk:", type(e).__name__)
+    except Exception as e: subprocess.run(["git", "rebase", "--abort"], capture_output=True); log("    publicēt neizdevās, mēģinās vēlāk:", type(e).__name__)
 
 def main():
     shutil.rmtree(OUT / "izpete", ignore_errors=True)   # pagaidu izpētes faili
@@ -355,11 +385,11 @@ def main():
             if x["id"] in ip: db.setdefault(x["d"][:4], {}).setdefault(x["id"], ip[x["id"]])
         for g in db: saglaba(db, g)
         vecs.unlink(); (OUT / "das.js").unlink(missing_ok=True); log("Datubāze sadalīta pa gadiem"); publice()
-    def vajag_das(e): return e is None or e.get("v", 1) < 6 or e["v"] < VERSIJA and not any(p["t"] or p["aadt"] for p in e["l"]) or e["s"] == "err" and e["m"] < 3
+    def vajag_das(x, e): return e is None or e.get("v") == 6 and x["lvc"] and x["d"] < "2023" or e.get("kl") and e["m"] < 3 or e.get("v", 1) < 6 or e["v"] < VERSIJA and not any(p["t"] or p["aadt"] for p in e["l"]) or e["s"] == "err" and (e["m"] < 3 or e["v"] < VERSIJA)
     def vajag_cen(x, e): return int(x["d"][:4]) <= arhivs.LIDZ and (e is None or e.get("cv", 0) < CV and e.get("cm", 0) < 3)
     rinda = []
     for x in visi:
-        e = db.setdefault(x["d"][:4], {}).get(x["id"]); a, b = vajag_das(e), vajag_cen(x, e)
+        e = db.setdefault(x["d"][:4], {}).get(x["id"]); a, b = vajag_das(x, e), vajag_cen(x, e)
         if a or b: rinda.append((x, a, b))
     log(f"Ceļu iepirkumi: {len(visi)}, jāapstrādā: {len(rinda)}")
     beigas = time.time() + LAIKS_MIN * 60; ok = err = nav = nc = 0; eis = Eis(); pub = time.time()
@@ -371,11 +401,15 @@ def main():
             nav += 1; log("    EIS nav sasniedzams:", e)
             if nav >= 2: log("Beidzu; nākamā palaišana turpinās."); break
             continue
+        except Atteikums as e:
+            nav += 1; log("    EIS dokumentus neizsniedz:", e)
+            if nav >= 3: log("Beidzu; nākamā palaišana turpinās."); break
+            continue
         except Exception as e: l, kl, x["cenas"] = [], 1, None; log("    KĻŪDA", type(e).__name__, str(e)[:200])
         nav = 0; g = x["d"][:4]; e = dict(db[g].get(x["id"]) or dict(nr=x["nr"], s="nav", v=0, m=0, l=[]))
         if a:
             s = "ok" if l else "err" if kl else "nav"
-            e.update(s=s, v=VERSIJA, m=e.get("m", 0) + 1, l=l); ok += s == "ok"; err += s == "err"
+            e.update(s=s, v=VERSIJA, m=(e.get("m", 0) if e.get("v") == VERSIJA else 0) + 1, l=l, kl=kl); ok += s == "ok"; err += s == "err"
             log(f"    -> {s}", "; ".join(f"{q['road']} {q['from']}-{q['to']} AADT {q['aadt']} {q['t']} t" for q in l))
         if b:
             e["cm"] = e.get("cm", 0) + 1
@@ -385,4 +419,10 @@ def main():
         if n == 4 and err == 5: log("Pirmie pieci iepirkumi neizdevās; pārtraucu."); return 1
     log(f"Gatavs. Saraksti: {ok}, cenas: {nc}, kļūdas: {err}"); return 0
 
-if __name__ == "__main__": sys.exit(main())
+def svaigs():
+    """Rindā gaidījusi palaišana sākas ar vecu kopiju; paņem jaunāko un sāk no jauna."""
+    if os.getenv("GITHUB_ACTIONS") != "true" or os.getenv("SVAIGS"): return
+    subprocess.run(["git", "fetch", "-q", "origin", "main"], check=True); subprocess.run(["git", "reset", "-q", "--hard", "FETCH_HEAD"], check=True)
+    os.environ["SVAIGS"] = "1"; os.execv(sys.executable, [sys.executable] + sys.argv)
+
+if __name__ == "__main__": svaigs(); sys.exit(main())
