@@ -201,7 +201,10 @@ function lotFit(p,tx){if(!p.road||!new RegExp('(^|[^A-ZĀ-Ž0-9])'+p.road.replac
   const k=kms(tx.replace(/(^|[^A-Za-z])[APV]\d+/g,' ')),q=[...kms(p.from),...kms(p.to)];return q.length>0&&q.every(x=>k.some(y=>Math.abs(x-y)<.0501))}
 function applyDas(){const lots=new Map,memo=new Map;for(const r of ROWS){const m=r.lot.match(/^(\d+)\. daļa/);if(m){if(!lots.has(r.id))lots.set(r.id,new Map);lots.get(r.id).set(+m[1],r.lot)}}
   for(const r of ROWS){const k=r.id+'|'+r.lot;let m=memo.get(k);if(m===undefined){const e=DB.ip[r.id],L=lots.get(r.id),no=+(r.lot.match(/^(\d+)\. daļa/)||[])[1];let l=e?e.l:[],all=0;
-      if(L&&L.size>1&&l.length){const own=p=>p.lot&&L.has(p.lot)?p.lot:([...L].find(([,t])=>lotFit(p,t))||[])[0];const mine=l.filter(p=>own(p)===no);
+      if(L&&L.size>1&&l.length){const sk=p=>[p.road,p.from,p.to,p.file].join('|'),inLots=new Map;l.forEach(p=>{if(p.lot)inLots.set(sk(p),(inLots.get(sk(p))||new Set).add(p.lot))});
+        /* viens un tas pats fails pielikts vairākām daļām: pieder tai, kuras nosaukumā ir šis ceļš */
+        const byRoad=p=>{const h=p.road?[...L].filter(([,t])=>new RegExp('(^|[^A-ZĀ-Ž0-9])'+p.road.replace(/[^A-Z0-9]/g,'')+'(?![0-9])').test(t.toUpperCase())):[];return h.length===1?h[0][0]:0};
+        const own=p=>p.lot&&(inLots.get(sk(p))||new Set).size>1&&byRoad(p)||(p.lot&&L.has(p.lot)?p.lot:([...L].find(([,t])=>lotFit(p,t))||[])[0]);const seen=new Set,mine=l.filter(p=>own(p)===no&&!seen.has(sk(p))&&seen.add(sk(p)));
         if(mine.length)l=mine;else{l=l.filter(p=>!own(p));all=l.length>0}}
       const mx=f=>Math.max(0,...l.map(p=>p[f]||0))||null;
       m={aadt:mx('aadt'),at:[...new Set(l.filter(p=>p.aadt).map(p=>p.aadt))].sort((a,b)=>b-a).map(n0).join('; '),heavy:mx('heavy'),asf:l.reduce((a,p)=>a+p.t,0)||null,
