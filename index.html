@@ -52,6 +52,7 @@ details{margin:14px 0 40px;color:var(--mut);max-width:900px}summary{cursor:point
 <p>Kolonnā "Iegūst līgumu": ja līgums jau piešķirts vai noslēgts, "Jā" ir tam, kurš to ieguvis, neatkarīgi no cenas. Ja līguma vēl nav, "Jā, prognoze" ir zemākajai cenai. Pārtrauktos un bez rezultāta izbeigtos iepirkumos vai daļās uzvarētāja nav.</p>
 <p>Nozari nosaka pēc iepirkuma galvenā CPV koda pirmajiem cipariem. Kodus var mainīt laukā "CPV kodi". Ja pasūtītājs norādījis citu galveno kodu, iepirkums šajā filtrā neparādīsies.</p>
 <p>Zīme "!" nozīmē, ka cena jāpārbauda EIS: laukā norādītas vairākas cenas, vienības cena vai neskaidrs nosaukums. Piedāvājumu cenas portālā ir no 2026. gada; 2024. un 2025. gadam redzami dalībnieki un līgumu summas. Vēl vecāki gadi portālā ir nepilnīgi, tāpēc tos nevar izvēlēties.</p>
+<p>Vispārīgajām vienošanām kopējos griestus kā līguma summu nerāda; redzamas tikai to ietvaros noslēgto līgumu summas.</p>
 <p>AADT (vidējā diennakts intensitāte) un asfalta apjomu automātiski nolasa no darbu apjomu sarakstiem EIS pielikumos. Ja sarakstā AADT nav, lauks ir tukšs.</p>
 <p>Asfalta tonnas aprēķina no jaunbūvējamām asfalta kārtām: m² × biezums × 2,5 t/m³, un tām pieskaita apjomus, kas sarakstā jau doti tonnās. Demontāžu, frēzēšanu, bedrīšu un plaisu remontu neieskaita. Uzbraucot ar peli uz skaitļa, redzams aprēķins pa kārtām. Ja iepirkumam ir vairāki saraksti, tonnas summē, bet šķirošanai un Excel failā izmanto lielāko AADT.</p>
 <p>Pasūtītāja tipu nosaka pēc nosaukuma un reģistrācijas numura. Ja tas nav pareizs, izvēlieties citu tieši tabulā; izvēle paliek šajā pārlūkā.</p></details></main>
@@ -105,7 +106,7 @@ function build(raw,contracts){
   }
   const C=new Map(),last=new Map();
   for(const c of contracts||[]){const k=c.lid||c.did,o=last.get(k+'|'+c.cr);if(!o||+c.did>+o.did)last.set(k+'|'+c.cr,c)}
-  for(const c of last.values()){let a=C.get(String(c.id));if(!a)C.set(String(c.id),a=[]);a.push({dn:c.dn==null||c.dn===''?null:String(+c.dn),key:regKey(c.cr,c.c),s:num(c.s)})}
+  for(const c of last.values()){let a=C.get(String(c.id));if(!a)C.set(String(c.id),a=[]);a.push({dn:c.dn==null||c.dn===''?null:String(+c.dn),key:regKey(c.cr,c.c),s:clean(c.vv)==='Jā'?null:num(c.s),vv:clean(c.vv)==='Jā'})}
   const out=[];
   for(const L of lots.values()){
     const r=L.r,dn=r.dn==null||r.dn===''?null:String(+r.dn);
@@ -137,7 +138,7 @@ function build(raw,contracts){
           low:v===null?'':v===min?'Jā':'Nē',cnt:bids.length,c:clean(r.c&&b.r.c),ck:b.key,sum:v,why:why.join('. '),
           place:place(r.v),type:tp,guess,cpv:clean(r.cpv),st:clean(r.st),dst:clean(r.dst),
           url:clean(r.u)||'https://www.eis.gov.lv/EKEIS/Supplier/Procurement/'+r.id,
-          won:!mine.length?'':known?(won.length?'Jā':'Nē'):'?',wsum:won.length?won.reduce((a,c)=>a+(c.s||0),0)||null:null});
+          won:!mine.length?'':known?(won.length?'Jā':'Nē'):'?',vv:won.some(c=>c.vv),wsum:won.length?won.reduce((a,c)=>a+(c.s||0),0)||null:null});
       }
     }
   }
@@ -149,7 +150,7 @@ function build(raw,contracts){
 }
 const F1={id:'Iepirkuma_ID',nr:'Iepirkuma_identifikacijas_numurs',n:'Iepirkuma_nosaukums',p:'Pasutitaja_nosaukums',pr:'Pasutitaja_registracijas_numurs',st:'Iepirkuma_statuss',dn:'Iepirkuma_dalas_numurs',dt:'Iepirkuma_dalas_nosaukums',dst:'Iepirkuma_dalas_statuss',c:'Pretendenta_nosaukums',cr:'Pretendenta_registracijas_numurs',ti:'Pretendenta_piedavajuma_iesniegsanas_laiks',t:'Piedavajumu_iesniegsanas_termins_datums',h:'Piedavajumu_iesniegsanas_termins_laiks',v:'Precu_vai_pakalpojumu_sniegsanas_vieta',cpv:'CPV_kods_galvenais_prieksmets',u:'Hipersaite_EIS_kura_pieejams_zinojums'};
 const FP={f:'Fin_prasiba',s:'Piedavajums_fin_prasibai',cur:'Piedavajuma_valuta_fin_prasibai'};
-const F2={id:'Iepirkuma_ID',dn:'Iepirkuma_dalas_nr',c:'Uzvaretaja_nosaukums',cr:'Uzvaretaja_registracijas_numurs',s:'Aktuala_liguma_summa',lid:'Saistita_liguma_ID',did:'Noslegta_liguma_dok_ID'};
+const F2={id:'Iepirkuma_ID',dn:'Iepirkuma_dalas_nr',c:'Uzvaretaja_nosaukums',cr:'Uzvaretaja_registracijas_numurs',s:'Aktuala_liguma_summa',lid:'Saistita_liguma_ID',did:'Noslegta_liguma_dok_ID',vv:'Ligums_ir_vispariga_vienosanas'};
 const cols=(o,a='')=>Object.entries(o).map(([k,v])=>a+'"'+v+'" "'+k+'"').join(',');
 const where=(y,m)=>`"Piedavajumu_iesniegsanas_termins_datums" LIKE '%.${String(m).padStart(2,'0')}.${y}%'`;
 const sqlBids=(id,y,m,price)=>`SELECT ${cols(price?{...F1,...FP}:F1)} FROM "${id}" WHERE ${where(y,m)} ORDER BY "_id"`;
@@ -203,7 +204,7 @@ function applyDas(){const lots=new Map,memo=new Map;for(const r of ROWS){const m
       if(L&&L.size>1&&l.length){const own=p=>p.lot&&L.has(p.lot)?p.lot:([...L].find(([,t])=>lotFit(p,t))||[])[0];const mine=l.filter(p=>own(p)===no);
         if(mine.length)l=mine;else{l=l.filter(p=>!own(p));all=l.length>0}}
       const mx=f=>Math.max(0,...l.map(p=>p[f]||0))||null;
-      m={aadt:mx('aadt'),at:l.filter(p=>p.aadt).map(p=>n0(p.aadt)).join('; '),heavy:mx('heavy'),asf:l.reduce((a,p)=>a+p.t,0)||null,
+      m={aadt:mx('aadt'),at:[...new Set(l.filter(p=>p.aadt).map(p=>p.aadt))].sort((a,b)=>b-a).map(n0).join('; '),heavy:mx('heavy'),asf:l.reduce((a,p)=>a+p.t,0)||null,
         ds:l.length?(all?'visam iepirkumam':''):!e?(/^(45233|45221)/.test(r.cpv)&&r.t.slice(6)>=2026?'vēl nav nolasīts':''):e.s==='nav'||e.s==='ok'?'nav sarakstā':'neizdevās nolasīt',
         chk:l.some(p=>p.pdf||p.miss.length||!p.road),
         dtip:l.map(p=>(p.road?p.road+' '+p.from+' – '+p.to+' km. ':'')+'AADT: '+(p.ar||'nav')+'\n'+p.det.join('\n')+(p.miss.length?'\nNav biezuma, nav ieskaitīts: '+p.miss.join('; '):'')+(p.pdf?'\nNolasīts no PDF, pārbaudiet':'')+'\nFails: '+p.file).join('\n\n')};memo.set(k,m)}
@@ -225,7 +226,7 @@ function draw(){const base=filt();VIEW=tab===1?base:people(base);
   $('tb').innerHTML=VIEW.slice(0,shown).map((r,i)=>{
     if(tab===2)return`<tr><td>${esc(r.c)}</td><td class="n">${r.n}</td><td class="n">${r.l}</td><td class="n">${r.pc}</td><td class="n">${r.w}</td><td class="n">${r.f}</td><td class="n">${r.s?eur(r.s):''}</td></tr>`;
     const k=r.id+r.lot;if(k!==last){alt=!alt;last=k}
-    return`<tr class="${alt?'alt':''}"><td class="d">${esc(r.t)}<small>${esc(r.h)}</small></td><td>${esc(r.buyer)}</td><td><a href="${esc(/^https:\/\/www\.eis\.gov\.lv\//.test(r.url)?r.url:'https://www.eis.gov.lv/EKEIS/Supplier/Procurement/'+r.id)}" target="_blank" rel="noopener">${esc(r.name)}</a><small>${esc([r.nr,r.lot,r.cpv&&'CPV '+r.cpv].filter(Boolean).join(' · '))}</small></td><td>${r.low==='Jā'?'<span class="pill yes">Jā</span>'+(r.cnt===1?'<small>vienīgais</small>':''):r.low||'<small>nav cenas</small>'}</td><td>${esc(r.c)}</td><td class="n">${r.why?`<button class="w" data-w="${i}" title="${esc(r.why)}" aria-label="Pārbaudīt cenu">!</button>`:''}${eur(r.sum)}</td><td class="n" title="${esc(r.dtip)}">${r.at||''}${r.heavy?`<small>kravas ${n0(r.heavy)}</small>`:''}${r.ds?`<small>${r.ds}</small>`:''}</td><td class="n" title="${esc(r.dtip)}">${r.asf?(r.chk?'<span class="err" title="Aprēķins jāpārbauda">! </span>':'')+'≈ '+n0(r.asf):''}</td><td>${esc(r.place)}</td><td><select data-i="${i}" class="${r.guess?'g':''}" aria-label="Pasūtītāja tips" ${r.guess?'title="Tips nav droši zināms"':''}>${TYPES.map(t=>`<option value="${t}"${t===r.type?' selected':''}>${t}${r.guess&&t===r.type?' ?':''}</option>`).join('')}</select></td><td>${esc(r.st)}${r.dst&&r.dst!==r.st?`<small>Daļa: ${esc(r.dst)}</small>`:''}</td><td>${r.res==='Līgums'?'<span class="pill yes">Jā</span><small>līgums'+(r.wsum?' '+eur(r.wsum):'')+'</small>':r.res==='Prognoze'?'<span class="pill fc">Jā, prognoze</span><small>zemākā cena</small>':r.res==='Nē'?'Nē':`<small>${r.res==='Nav zināms'?'nav zināms':'bez rezultāta'}</small>`}</td></tr>`}).join('')
+    return`<tr class="${alt?'alt':''}"><td class="d">${esc(r.t)}<small>${esc(r.h)}</small></td><td>${esc(r.buyer)}</td><td><a href="${esc(/^https:\/\/www\.eis\.gov\.lv\//.test(r.url)?r.url:'https://www.eis.gov.lv/EKEIS/Supplier/Procurement/'+r.id)}" target="_blank" rel="noopener">${esc(r.name)}</a><small>${esc([r.nr,r.lot,r.cpv&&'CPV '+r.cpv].filter(Boolean).join(' · '))}</small></td><td>${r.low==='Jā'?'<span class="pill yes">Jā</span>'+(r.cnt===1?'<small>vienīgais</small>':''):r.low||'<small>nav cenas</small>'}</td><td>${esc(r.c)}</td><td class="n">${r.why?`<button class="w" data-w="${i}" title="${esc(r.why)}" aria-label="Pārbaudīt cenu">!</button>`:''}${eur(r.sum)}</td><td class="n" title="${esc(r.dtip)}">${r.at||''}${r.heavy?`<small>kravas ${n0(r.heavy)}</small>`:''}${r.ds?`<small>${r.ds}</small>`:''}</td><td class="n" title="${esc(r.dtip)}">${r.asf?(r.chk?'<span class="err" title="Aprēķins jāpārbauda">! </span>':'')+'≈ '+n0(r.asf):''}</td><td>${esc(r.place)}</td><td><select data-i="${i}" class="${r.guess?'g':''}" aria-label="Pasūtītāja tips" ${r.guess?'title="Tips nav droši zināms"':''}>${TYPES.map(t=>`<option value="${t}"${t===r.type?' selected':''}>${t}${r.guess&&t===r.type?' ?':''}</option>`).join('')}</select></td><td>${esc(r.st)}${r.dst&&r.dst!==r.st?`<small>Daļa: ${esc(r.dst)}</small>`:''}</td><td>${r.res==='Līgums'?'<span class="pill yes">Jā</span><small>'+(r.vv?'vispārīgā vienošanās':'līgums')+(r.wsum?(r.vv?', līgumi ':' ')+eur(r.wsum):'')+'</small>':r.res==='Prognoze'?'<span class="pill fc">Jā, prognoze</span><small>zemākā cena</small>':r.res==='Nē'?'Nē':`<small>${r.res==='Nav zināms'?'nav zināms':'bez rezultāta'}</small>`}</td></tr>`}).join('')
     +(VIEW.length>shown?`<tr><td colspan="12"><button id="more">Rādīt vēl (${VIEW.length-shown})</button></td></tr>`:'');
   const pr=new Set(base.map(r=>r.id)).size;$('stat').innerHTML=ROWS.length?`<b>${pr.toLocaleString('lv-LV')}</b> iepirkumi, <b>${base.length.toLocaleString('lv-LV')}</b> piedāvājumi`:'';
   $('xl').disabled=!VIEW.length;if(!mtext||mtext[0]==='N'&&!merr)msg(VIEW.length||$('go').disabled?'':ROWS.length?'Neviens ieraksts neatbilst filtriem.':'Nav atvērtu piedāvājumu šajā periodā.')}
@@ -246,7 +247,7 @@ function xlsx(sheets){const E=new TextEncoder,T=[...Array(256)].map((_,n)=>{for(
   const cl=cd.reduce((a,b)=>a+b.length,0),cnt=cd.length/2;return new Blob([...out,...cd,h(0x06054b50,[[0,2],[0,2],[cnt,2],[cnt,2],[cl,4],[off,4],[0,2]])],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'})}
 const serial=t=>/^\d\d\.\d\d\.\d{4}$/.test(t)?{d:Date.UTC(+t.slice(6),+t.slice(3,5)-1,+t.slice(0,2))/864e5+25569}:t;
 function exportX(){const rows=tab===1?VIEW:filt();
-  const b=xlsx([{name:'Piedāvājumi',ic:[8,9,10],w:[12,34,60,24,30,12,34,18,10,12,20,40,18,22,22,15,24,18,40],head:['Termiņš','Pasūtītājs','Iepirkums','Nr. / daļa','CPV','Zemākā cena','Dalībnieks','Summa EUR bez PVN','AADT','AADT kravas','Asfalts, t (aprēķins)','Vieta','Pasūtītāja tips','Iepirkuma statuss','Daļas statuss','Iegūst līgumu','Pamats','Līguma summa EUR','Jāpārbauda'],rows:rows.map(r=>[serial(r.t),r.buyer,{s:r.name,u:r.url},[r.nr,r.lot].filter(Boolean).join(' / '),r.cpv,r.low,r.c,r.sum,r.aadt,r.heavy,r.asf,r.place,r.type,r.st,r.dst,{Līgums:'Jā',Prognoze:'Jā'}[r.res]||r.res,{Līgums:'Līgums piešķirts',Prognoze:'Prognoze: zemākā cena'}[r.res]||'',r.wsum,r.why])},
+  const b=xlsx([{name:'Piedāvājumi',ic:[8,9,10],w:[12,34,60,24,30,12,34,18,10,12,20,40,18,22,22,15,24,18,40],head:['Termiņš','Pasūtītājs','Iepirkums','Nr. / daļa','CPV','Zemākā cena','Dalībnieks','Summa EUR bez PVN','AADT','AADT kravas','Asfalts, t (aprēķins)','Vieta','Pasūtītāja tips','Iepirkuma statuss','Daļas statuss','Iegūst līgumu','Pamats','Līguma summa EUR','Jāpārbauda'],rows:rows.map(r=>[serial(r.t),r.buyer,{s:r.name,u:r.url},[r.nr,r.lot].filter(Boolean).join(' / '),r.cpv,r.low,r.c,r.sum,r.aadt,r.heavy,r.asf,r.place,r.type,r.st,r.dst,{Līgums:'Jā',Prognoze:'Jā'}[r.res]||r.res,{Līgums:r.vv?'Vispārīgā vienošanās':'Līgums piešķirts',Prognoze:'Prognoze: zemākā cena'}[r.res]||'',r.wsum,r.why])},
    {name:'Dalībnieki',int:1,w:[44,13,13,16,16,18,20],head:C2.map(c=>c[0]),rows:people(rows).map(p=>[p.c,p.n,p.l,p.pc,p.w,p.f,p.s||null])}]);
   const a=document.createElement('a');a.href=URL.createObjectURL(b);a.download='EIS_rezultati_'+label+'.xlsx';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5e3)}
 const again=()=>{shown=300;draw()};
