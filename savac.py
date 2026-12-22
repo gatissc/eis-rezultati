@@ -1,6 +1,6 @@
 """Savāc darbu apjomu sarakstus no EIS pielikumiem un saglabā AADT un asfalta tonnas failā data/das.js.
 Katru iepirkumu apstrādā vienu reizi; kļūdas gadījumā mēģina vēl divas reizes nākamajās dienās."""
-import datetime as dt, html, io, json, os, re, shutil, subprocess, sys, tempfile, time, urllib.parse, urllib.request, zipfile
+import datetime as dt, gzip, html, io, json, os, re, shutil, subprocess, sys, tempfile, time, urllib.parse, urllib.request, zipfile
 from pathlib import Path
 import openpyxl
 import arhivs, cenas
@@ -16,7 +16,7 @@ PAUZE = float(os.getenv("PAUZE", "1"))               # pauze starp lejupielādē
 OUT = Path(os.getenv("OUT", Path(__file__).parent / "data"))
 LVC = "40003344207"
 CV = 1                                               # cenu nolasīšanas versija
-VERSIJA = 7                                          # palielina, kad uzlabo nolasīšanu: tukšos iepirkumus apstrādā no jauna
+VERSIJA = 8                                          # palielina, kad uzlabo nolasīšanu: tukšos iepirkumus apstrādā no jauna
 CELI = re.compile(r"autoceļ|ceļa|ceļu|iel(a|as|u|ām)\b|segum|asfalt|brauktuv|stāvlaukum|velo|ietv|satiksm", re.I)
 MAXB = MAX_MB * 1024 * 1024
 
@@ -78,7 +78,7 @@ BIEZ = re.compile(r"(\d+(?:[.,]\d+)?)\s*(cm|mm)(?![²2a-zā-ž])", re.I)
 def karta(n, u, q, bez_verba=False):
     """None = nav asfalta kārta; (tonnas vai None, apraksts)"""
     if not n or not q or q <= 0 or not ASF.search(n) or NE.search(n) or bool(JA.search(n)) == bez_verba: return None
-    if bez_verba and NE2.search(n): return None
+    if bez_verba and NE2.search(n) or RC.search(n) or re.search(r"minerālm|nesaist|salizt|ierakum|šķemb(?!u mast)", n[:ASF.search(n).start()], re.I): return None
     u = u.lower().replace("²", "2").replace("³", "3").replace(" ", "").strip(".")
     x = None
     if u in ("t", "tn", "tonnas", "tonna"): x = q
@@ -102,7 +102,57 @@ def galvene(rows, i):
             elif G_N.search(x): c.setdefault("n", j)
     return c if len(c) == 3 and len(set(c.values())) == 3 else None
 
-IZL = []
+# ---------- šķembas m3, caurtekas m, virsmas apstrāde m2, reciklētais m3, apmales m, bruģis m2 ----------
+JV = re.compile(JA.pattern + r"|nomaiņ|montāž|uzstād|pagarin|pārbūv|iestrād|iebūv|būvēš|uzpild|atjaunoš|pastiprin|papildin", re.I)
+RC = re.compile(r"recikl|aukst\w* pārstrād|\bCB?TM\b|\bCBGM|aukstā veidā", re.I)
+RC_NE = re.compile(r"demont|nojauk|transport|izved|piegād|(?<!ne)pievieno|saistviela(s|i)?\b.*\b(piegāde|patēriņ)|utiliz|gruntē|kopšan", re.I)
+VA = re.compile(r"virsm\w*\s+(\w+\s+){0,2}apstrād|\bVA[AG]K?\d?\b", re.I)
+VA_NE = re.compile(r"beton|smilšu|spārn|caurtek|impregn|hidrofob|tilt|balst|metāl|tēraud|kok[au]|krās|bedr|plais|sien|kāpn|laidum|bruģ|demont|nojauk|frēz", re.I)
+CT = re.compile(r"caurtek", re.I)
+CT_NE = re.compile(r"demont|nojauk|tīrīš|remont|šuv|virsm|betonē|nostipr|\bgal(a|u|i|iem)\b|skalo|pagaidu|apsek|rakš|būvbedr|izolāc|gultn|grāv|tranšej|marķ|pamat\w* (izbūv|ierīk|būvn)|segum|zīm|margu|barjer", re.I)
+SK = re.compile(r"minerālmat|šķemb|nesaistīt", re.I)
+SK_NE = re.compile(r"demont|nojauk|izlauz|noņem|mastik|krāvum|gabion|virsm\w* .*apstrād|piesūcin|gruntē|ierakum|rakšan|klātn|salizt|drenējoš|planēš|profilēš|frēz|pārvieto|utiliz|izved|zem (apg|balst|stab)|betonēš|ģeo", re.I)
+AP = re.compile(r"apmal|bortakme|borta akme", re.I)
+AP_NE = re.compile(r"demont|nojauk|noņem|zāģ|griez|šuv|krās|tīrīš|mazgāš|utiliz|izved|remont|(gar|pie|zem|līdz) (\w+ )?apm|apma\w+ (betona )?pamat|caurul|kabe|rakš|frēz", re.I)
+BR = re.compile(r"bruģ|plātnīšu segum|betona plātņu segum|taktil\w* (plāk|plātn|segum)", re.I)
+BR_NE = re.compile(r"demont|nojauk|noņem|izjauk|zem (\w+ )?(bruģ|plātn)|remont|tīrīš|mazgāš|šuv|apstrād|utiliz|izved|transport|zāģ|griez|frēz|ģeo|bruģ\w* (seguma )?pamat|izlīdzinoš|krās", re.I)
+JB = re.compile(JV.pattern + r"|bruģēš|bruģējum|nostiprin|likšan", re.I)
+RAD = ("sk", "ct", "va", "rc", "ap", "br")
+def citi(n, u, q):
+    """(rādītājs, daudzums vai None, vai rindā ir darbības vārds) vai None"""
+    if not n or not q or q <= 0: return None
+    u = u.lower().replace("²", "2").replace("³", "3").replace(" ", "").strip(".")
+    m3, m2, m = u in ("m3", "kub.m"), u in ("m2", "kv.m"), u in ("m", "tek.m", "t.m", "tm")
+    def tilpums():
+        if m3: return q
+        b = BIEZ.search(n)
+        return q * float(b[1].replace(",", ".")) / (100 if b[2].lower() == "cm" else 1000) if b else None
+    if RC.search(n): return ("rc", tilpums(), True) if (m3 or m2) and not RC_NE.search(n) else None
+    if VA.search(n) and not VA_NE.search(n): return ("va", q, True) if m2 else None
+    if m and CT.search(n): return None if CT_NE.search(n) else ("ct", q, bool(JV.search(n)))
+    if m and AP.search(n): return None if AP_NE.search(n) else ("ap", q, bool(JV.search(n)))
+    a, b = SK.search(n), BR.search(n)
+    if m2 and b and not (a and a.start() < b.start()): return None if BR_NE.search(n) else ("br", q, bool(JB.search(n)))
+    if (m3 or m2) and (a := SK.search(n)) and not SK_NE.search(n) and not CT.search(n) and not ((b := ASF.search(n)) and b.start() < a.start()):
+        return "sk", tilpums(), bool(JV.search(n))
+    return None
+
+def citi_kopa(rindas):
+    """Tāmēs materiālu rindas (bez darbības vārda) skaita tikai tad, ja nav pašu darbu rindu, lai neskaitītu divreiz."""
+    g = {k: [] for k in RAD}
+    for n, u, q in rindas:
+        if k := citi(n, u, q): g[k[0]].append((n, u, q, k[1], k[2]))
+    out, det, nb = {}, {}, []
+    for k, l in g.items():
+        w = [x for x in l if x[4]] or [x for x in l if x[1].lower().replace("²", "2").startswith("m2") and x[3]] or l
+        nb += [x[0] for x in w if x[3] is None]; w = [x for x in w if x[3] is not None]
+        out[k] = round(sum(x[3] for x in w), 1 if k in ("ct", "ap") else 0)
+        if out[k] == int(out[k]): out[k] = int(out[k])
+        if w: det[k] = [f"{x[0]}: {lv(x[2])} {x[1]}" + (f" ≈ {lv(x[3])} m³" if x[3] != x[2] else "") for x in w]
+    return {**out, "d2": det, **({"nb": nb} if nb else {})}
+def ir(p): return bool(p["t"] or any(p.get(k) for k in RAD))
+
+IZL, PARI = [], []      # PARI: saraksti, kuros nekas neatbilst; glabā, lai vēlāk var pārrēķināt
 def lapa(rows, fails):
     h, hr, c = {}, None, None
     for i, r in enumerate(rows[:400]):
@@ -112,28 +162,51 @@ def lapa(rows, fails):
             if re.match(p, a, re.I): h[k] = v
         if any(G_U.search(x.replace("-", "")) for x in t if len(x) < 60) and (c := galvene(rows, i)): hr = i; break
     if hr is None: return None
+    R = [[cl(r[c["n"]])[:300], cl(r[c["u"]])[:20], q] for r in rows[hr + 1:] if len(r) > max(c.values()) and (q := num(r[c["q"]])) and re.search(r"[^\W\d]", cl(r[c["n"]]))]
+    p = rekini(h, R, fails)
+    if p: p["_r"] = dict(h=h, r=R)
+    elif len(R) > 2 and len(PARI) < 40: PARI.append(dict(file=fails, h=h, r=R))
+    return p
+
+def rekini(h, R, fails):
+    """No galvenes un rindām [nosaukums, mērvienība, daudzums] aprēķina visus rādītājus."""
     s, det, miss, bez = 0, [], [], []
     def pieliec(k, u, q):
         nonlocal s
         s += k[0]; det.append(re.sub(" būvniecība", "", k[1], flags=re.I) + f": {lv(q)} {u}" + ("" if u.lower() == "t" else f" ≈ {lv(k[0])} t"))
-    for r in rows[hr + 1:]:
-        if len(r) <= max(c.values()): continue
-        n, u, q = cl(r[c["n"]]), cl(r[c["u"]]), num(r[c["q"]])
+    for n, u, q in R:
         k = karta(n, u, q)
         if k:
             if k[0] is None: miss.append(n)
             else: pieliec(k, u, q)
         elif (k := karta(n, u, q, True)) and k[0]: bez.append((k, u, q))
-        elif q and ASF.search(n): IZL.append(f"{n[:110]} | {u} | {lv(q)}")
+        elif ASF.search(n): IZL.append(f"{n[:110]} | {u} | {lv(q)}")
     apr = 0
     if not s and bez:   # tāmes bez darbības vārda: kārtas m2; materiālu rindas (t) tikai tad, ja kārtu nav, lai neskaitītu divreiz
         m2 = [x for x in bez if x[1].lower().replace("²", "2").startswith("m2")]
         for x in m2 or bez: pieliec(*x)
         apr = 1
+    c2 = citi_kopa(R)
     if not re.match(r"[APV]\s*\d", h.get("road", ""), re.I): h = {k: v for k, v in h.items() if k in ("ar", "hr") and aadt(v)}
-    if not (aadt(h.get("ar")) or s or miss): return None
+    if not (aadt(h.get("ar")) or s or miss or any(c2[k] for k in RAD)): return None
     return dict(file=fails, road=re.sub(r"^([APV])0+(?=\d)", r"\1", re.sub(r"\s", "", h.get("road", "")).upper()), name=h.get("name", ""), **{"from": h.get("from", ""), "to": h.get("to", "")},
-                aadt=aadt(h.get("ar")), ar=h.get("ar", ""), heavy=aadt(h.get("hr")), hr=h.get("hr", ""), t=round(s), det=det, miss=miss, **({"apr": 1} if apr else {}))
+                aadt=aadt(h.get("ar")), ar=h.get("ar", ""), heavy=aadt(h.get("hr")), hr=h.get("hr", ""), t=round(s), det=det, miss=miss, **c2, **({"apr": 1} if apr else {}))
+
+def rindu_fails(x): return OUT / "rindas" / x["d"][:4] / f"{x['id']}.json.gz"
+def saglaba_rindas(x, l):
+    """Saraksta rindas (bez cenām) paliek datubāzē: jaunam rādītājam EIS vairs nav jāpārlasa."""
+    a = [dict(file=p["file"], **{k: p[k] for k in ("lot",) if k in p}, **p.pop("_r")) for p in l if "_r" in p] + PARI
+    if not a: return
+    f = rindu_fails(x); f.parent.mkdir(parents=True, exist_ok=True)
+    f.write_bytes(gzip.compress(json.dumps(a, ensure_ascii=False, separators=(",", ":")).encode(), 9, mtime=0))
+def parrekini(x):
+    """Pārrēķina no saglabātajām rindām; None, ja to nav."""
+    f = rindu_fails(x)
+    if not f.exists(): return None
+    out = []
+    for a in json.loads(gzip.decompress(f.read_bytes())):
+        if p := rekini(a["h"], a["r"], a["file"]): out.append({**p, **({"lot": a["lot"]} if "lot" in a else {})})
+    return out
 
 def xlsx(buf, f):
     wb = openpyxl.load_workbook(io.BytesIO(buf), data_only=True, read_only=True)
@@ -162,15 +235,17 @@ def pdf(buf, f):
     t = subprocess.run(["pdftotext", "-layout", "-l", "60", "-", "-"], input=buf, capture_output=True, timeout=120).stdout.decode("utf-8", "ignore")
     if not re.search(r"darb\w+ (apjomu|daudzumu) sarakst", t, re.I): return []
     g = lambda p: cl(m[1]) if (m := re.search(p, t, re.I | re.M)) else ""
-    s, det = 0, []
+    s, det, R = 0, [], []
     for l in t.splitlines():
-        m = re.search(r"([A-ZĀ-Ž][^\n]*?)\s{2,}.*?\b(m2|m²|m3|m³|t)\s+(\d[\d ]*(?:[.,]\d+)?)", l)
+        m = re.search(r"([A-ZĀ-Ž][^\n]*?)\s{2,}.*?\b(m2|m²|m3|m³|t|m)\s+(\d[\d ]*(?:[.,]\d+)?)", l)
+        if m and num(m[3]): R.append([cl(m[1]), m[2], num(m[3])])
         k = m and karta(cl(m[1]), m[2], num(m[3]))
         if k and k[0]: s += k[0]; det.append(f"{cl(m[1])}: {cl(m[3])} {m[2]} ≈ {lv(k[0])} t")
     ar = g(r"^\s*AADT\s{2,}(\S.*)$")
-    if not (ar or s): return []
+    c2 = citi_kopa(R)
+    if not (ar or s or any(c2[k] for k in RAD)): return []
     return [dict(file=f, road=g(r"^\s*Ceļa numurs\s+(\S+)").upper(), name=g(r"^\s*Ceļa nosaukums\s+(.+)$"), **{"from": g(r"^\s*Km no\s+(.+)$"), "to": g(r"^\s*Km līdz\s+(.+)$")},
-                 aadt=aadt(ar), ar=ar, heavy=aadt(g(r"^\s*AADTj?\s*,?\s*kravas\s+(.+)$")), t=round(s), det=det, miss=[], pdf=1)]
+                 aadt=aadt(ar), ar=ar, heavy=aadt(g(r"^\s*AADTj?\s*,?\s*kravas\s+(.+)$")), t=round(s), det=det, miss=[], **c2, pdf=1)]
 
 VARDS = re.compile(r"DAS|DDS|apjom|daudzum|tāme|tame|sarakst|izmaks", re.I)
 SATURS = []
@@ -206,14 +281,14 @@ def atlasi(l):
     if pr:   # EIS prasībās katra datne ir atsevišķs saraksts (piem., ceļš un būves): patur visas, izmet tikai pilnīgi vienādas
         out, redz = [], set()
         for p in pr:
-            k = (p.get("lot"), p["road"], p["from"], p["ar"], p["t"], tuple(p["det"]), "" if p["det"] else p["file"])
+            k = (p.get("lot"), p["road"], p["from"], p["ar"], p["t"], tuple(p["det"]), json.dumps(p.get("d2"), sort_keys=True), "" if p["det"] or p.get("d2") else p["file"])
             if k not in redz: redz.add(k); out.append(p)
         return out
     best = {}
     for p in l:   # l sakārtots no vecākā uz jaunāko dokumentu; xlsx ir svarīgāks par pdf
         k = (p.get("lot"), p["road"], re.sub(r"\s", "", p["from"]), re.sub(r"\s", "", p["to"]))
         if k in best and p.get("pdf") and not best[k].get("pdf"): continue
-        if not p["road"] and k in best and best[k]["t"] > p["t"]: continue   # bez ceļa numura: lielākais, nevis summa
+        if not p["road"] and k in best and (best[k]["t"], best[k].get("sk", 0)) > (p["t"], p.get("sk", 0)): continue   # bez ceļa numura: lielākais, nevis summa
         best[k] = p
     r = list(best.values())
     if any(p["road"] for p in r): r = [p for p in r if p["road"]]
@@ -305,7 +380,7 @@ def viens(eis, x, das=True, cen=False):
     if not das: return [], 0
     docs = [d for d in docs if not d.get("IsRecalled") and not IZLAIST.search(d.get("Title") or "")]
     docs.sort(key=lambda d: (not re.search(r"priekšmeta.*prasīb", d.get("Title") or "", re.I), not PRIO.search(d.get("Title") or ""), d.get("Id") or 0))
-    sar, kl = [], 0; SATURS.clear()
+    sar, kl = [], 0; SATURS.clear(); PARI.clear()
     for d in docs:
         vards = cl(d.get("Title"))
         if not x["lvc"] and re.search(r"būvprojekt|rasēj", vards, re.I) and any(p["t"] for p in sar): continue
@@ -338,7 +413,7 @@ def viens(eis, x, das=True, cen=False):
                     m = re.search(r"(\d+)\s*\.\s*(?:iepirkuma\s+)?da[ļl]", vards + " / " + nos + " / " + p.pop("path", ""), re.I)
                     if m: p["lot"] = int(m[1])
                     p["dd"] = d.get("Id") or 0
-                    if prasibas and (p["t"] or p["road"]): p["pr"] = 1
+                    if prasibas and (ir(p) or p["road"]): p["pr"] = 1
                     sar.append(p)
             except Exception as e: kl += 1; log("    KĻŪDA", nos[:60], type(e).__name__, str(e)[:120])
             time.sleep(PAUZE)
@@ -348,6 +423,8 @@ def viens(eis, x, das=True, cen=False):
     sar.sort(key=lambda p: p.pop("dd"))
     l = atlasi(sar)
     for p in l: p.pop("pr", None)
+    saglaba_rindas(x, l)
+    for p in l: p.pop("_r", None)
     return l, kl
 
 def ielade():
@@ -379,9 +456,15 @@ def main():
             if x["id"] in ip: db.setdefault(x["d"][:4], {}).setdefault(x["id"], ip[x["id"]])
         for g in db: saglaba(db, g)
         vecs.unlink(); (OUT / "das.js").unlink(missing_ok=True); log("Datubāze sadalīta pa gadiem"); publice()
-    def vajag_das(x, e): return e is None or e.get("v") == 6 and x["lvc"] and x["d"] < "2023" or e.get("kl") and e["m"] < 3 or e.get("v", 1) < 6 or e["v"] < VERSIJA and not any(p["t"] or p["aadt"] for p in e["l"]) or e["s"] == "err" and (e["m"] < 3 or e["v"] < VERSIJA)
+    def vajag_das(x, e): return e is None or e["v"] < VERSIJA or (e["s"] == "err" or e.get("kl")) and e["m"] < 3
     def vajag_cen(x, e): return int(x["d"][:4]) <= arhivs.LIDZ and (e is None or e.get("cv", 0) < CV and e.get("cm", 0) < 3)
-    rinda = []
+    rinda, par = [], 0
+    for x in visi:   # jauna versija: ja saraksta rindas jau ir datubāzē, pārrēķina bez EIS
+        e = db.get(x["d"][:4], {}).get(x["id"])
+        if e and e["v"] < VERSIJA and not e.get("kl") and (l := parrekini(x)) is not None: e.update(l=l, v=VERSIJA, s="ok" if l else "nav"); par += 1
+    if par:
+        for g in db: saglaba(db, g)
+        log("Pārrēķināti no saglabātajām rindām:", par)
     for x in visi:
         e = db.setdefault(x["d"][:4], {}).get(x["id"]); a, b = vajag_das(x, e), vajag_cen(x, e)
         if a or b: rinda.append((x, a, b))
@@ -401,9 +484,10 @@ def main():
         except Exception as e: l, kl, x["cenas"] = [], 1, None; log("    KĻŪDA", type(e).__name__, str(e)[:200])
         nav = 0; g = x["d"][:4]; e = dict(db[g].get(x["id"]) or dict(nr=x["nr"], s="nav", v=0, m=0, l=[]))
         if a:
+            if kl and not l and e["l"]: l = e["l"]   # neizdevās: vecos datus nezaudē
             s = "ok" if l else "err" if kl else "nav"
             e.update(s=s, v=VERSIJA, m=(e.get("m", 0) if e.get("v") == VERSIJA else 0) + 1, l=l, kl=kl); ok += s == "ok"; err += s == "err"
-            log(f"    -> {s}", "; ".join(f"{q['road']} {q['from']}-{q['to']} AADT {q['aadt']} {q['t']} t" for q in l))
+            log(f"    -> {s}", "; ".join(f"{q['road']} {q['from']}-{q['to']} AADT {q['aadt']} {q['t']} t, šķembas {q.get('sk')}, caurtekas {q.get('ct')}, virsma {q.get('va')}, recikl. {q.get('rc')}, apmales {q.get('ap')}, bruģis {q.get('br')}" for q in l))
         if b:
             e["cm"] = e.get("cm", 0) + 1
             if x["cenas"] is not None: e["cv"] = CV; e["c"] = x["cenas"]; nc += bool(x["cenas"]); log(f"    -> cenas: {len(x['cenas'])}")
