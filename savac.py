@@ -4,7 +4,7 @@ import datetime as dt, html, io, json, os, re, subprocess, sys, tempfile, time, 
 from pathlib import Path
 import openpyxl
 
-NO_GADA = int(os.getenv("NO_GADA", "2026"))          # no kura termiņa gada vākt
+NO_GADA = int(os.getenv("NO_GADA", "2024"))          # no kura termiņa gada vākt
 LAIKS_MIN = float(os.getenv("LAIKS_MIN", "45"))     # vienas palaišanas laika limits
 MAX_MB = int(os.getenv("MAX_MB", "600"))             # lielākus pielikumus izlaiž
 BLIVUMS = 2.5                                        # asfalta blīvums, t/m3
