@@ -16,7 +16,7 @@ PAUZE = float(os.getenv("PAUZE", "1"))               # pauze starp lejupielādē
 OUT = Path(os.getenv("OUT", Path(__file__).parent / "data"))
 LVC = "40003344207"
 CV = 1                                               # cenu nolasīšanas versija
-VERSIJA = 9                                          # palielina, kad uzlabo nolasīšanu: tukšos iepirkumus apstrādā no jauna
+VERSIJA = 10                                          # palielina, kad uzlabo nolasīšanu: tukšos iepirkumus apstrādā no jauna
 CELI = re.compile(r"autoceļ|ceļa|ceļu|iel(a|as|u|ām)\b|segum|asfalt|brauktuv|stāvlaukum|velo|ietv|satiksm", re.I)
 MAXB = MAX_MB * 1024 * 1024
 
@@ -106,6 +106,8 @@ def galvene(rows, i):
 JV = re.compile(JA.pattern + r"|nomaiņ|montāž|uzstād|pagarin|pārbūv|iestrād|iebūv|būvēš|uzpild|atjaunoš|pastiprin|papildin", re.I)
 RC = re.compile(r"recikl|aukst\w* pārstrād|\bCB?TM\b|\bCBGM|aukstā veidā", re.I)
 RC_NE = re.compile(r"novāk|aizvāk|demont|nojauk|transport|izved|piegād|pievienoš\w* recikl|^\W*(jaun\w* )?minerālm.*pievieno|saistviela(s|i)?\b.*\b(piegāde|patēriņ)|utiliz|gruntē|kopšan", re.I)
+RC_KL = re.compile(r"recikl[ēe]t\w* (maisīj|materiāl).*(kārt|pamat).*(būvn|izbūv|ieklāš)", re.I)
+RC_PA = re.compile(r"aukst\w* pārstrād|reciklēšan", re.I)
 VA = re.compile(r"virsm\w*\s+(\w+\s+){0,2}apstrād|\bVA[AG]K?\d?\b", re.I)
 VA_NE = re.compile(r"novāk|aizvāk|beton|smilšu|spārn|caurtek|impregn|hidrofob|tilt|balst|metāl|tēraud|kok[au]|krās|bedr|plais|sien|kāpn|laidum|bruģ|demont|nojauk|frēz", re.I)
 CT = re.compile(r"caurtek", re.I)
@@ -152,12 +154,17 @@ def citi_kopa(rindas):
     if len(tv) > 1:
         lab = max(tv.values(), key=lambda l: sum(x[3] or 0 for x in l))
         g["rc"] = [x for x in g["rc"] if not any(x in l for l in tv.values()) or x in lab]
+    # ja ir gan pārstrāde, gan reciklētā maisījuma kārtas būvniecība, tas ir viens materiāls: skaita ieklāto kārtu
+    kl = [x for x in g["rc"] if RC_KL.search(x[0]) and x[3]]
+    par = [x for x in g["rc"] if RC_PA.search(x[0]) and x not in kl] if kl else []
+    g["rc"] = [x for x in g["rc"] if x not in par]
     for k, l in g.items():
         w = [x for x in l if x[4]] or [x for x in l if x[1].lower().replace("²", "2").startswith("m2") and x[3]] or l
         nb += [x[0] for x in w if x[3] is None]; w = [x for x in w if x[3] is not None]
         out[k] = round(sum(x[3] for x in w), 1 if k in ("ct", "ap") else 0)
         if out[k] == int(out[k]): out[k] = int(out[k])
         if w: det[k] = [f"{x[0]}: {lv(x[2])} {x[1]}" + (f" ≈ {lv(x[3])} m³" if x[3] != x[2] else "") for x in w]
+    if par: det["rc"] += [f"Nav ieskaitīts, jo skaitīta ieklātā kārta: {x[0]}: {lv(x[2])} {x[1]}" for x in par]
     return {**out, "d2": det, **({"nb": nb} if nb else {})}
 def ir(p): return bool(p["t"] or any(p.get(k) for k in RAD))
 
