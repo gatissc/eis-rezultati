@@ -13,7 +13,7 @@ EIS = os.getenv("EIS", "https://www.eis.gov.lv/EKEIS")
 PAUZE = float(os.getenv("PAUZE", "1"))               # pauze starp lejupielādēm, s
 OUT = Path(os.getenv("OUT", Path(__file__).parent / "data"))
 LVC = "40003344207"
-VERSIJA = 2                                          # palielina, kad uzlabo nolasīšanu: tukšos iepirkumus apstrādā no jauna
+VERSIJA = 3                                          # palielina, kad uzlabo nolasīšanu: tukšos iepirkumus apstrādā no jauna
 CELI = re.compile(r"autoceļ|ceļa|ceļu|iel(a|as|u|ām)\b|segum|asfalt|brauktuv|stāvlaukum|velo|ietv|satiksm", re.I)
 MAXB = MAX_MB * 1024 * 1024
 
@@ -102,7 +102,8 @@ def lapa(rows, fails):
         else:
             s += k[0]
             det.append(re.sub(" būvniecība", "", n, flags=re.I) + f": {lv(q)} {u}" + ("" if u.lower() == "t" else f" ≈ {lv(k[0])} t"))
-    if not (h.get("ar") or s or miss): return None
+    if not re.match(r"[APV]\s*\d", h.get("road", ""), re.I): h = {k: v for k, v in h.items() if k in ("ar", "hr") and n1(v)}
+    if not (n1(h.get("ar")) or s or miss): return None
     return dict(file=fails, road=re.sub(r"\s", "", h.get("road", "")).upper(), name=h.get("name", ""), **{"from": h.get("from", ""), "to": h.get("to", "")},
                 aadt=n1(h.get("ar")), ar=h.get("ar", ""), heavy=n1(h.get("hr")), t=round(s), det=det, miss=miss)
 
@@ -157,7 +158,7 @@ def staiga(src, vards, dz=0):
         if ext in ("zip", "edoc", "asice"):
             with zipfile.ZipFile(io.BytesIO(src) if isinstance(src, bytes) else src) as z:
                 for i in z.infolist():
-                    if not i.is_dir(): SATURS.append(f"{'  ' * dz}{i.filename} [{i.file_size // 1024}K]")
+                    if not i.is_dir() and "META-INF" not in i.filename and i.filename != "mimetype": SATURS.append(f"{'  ' * dz}{i.filename} [{i.file_size // 1024}K]")
                     if i.is_dir() or i.file_size > MAXB or not re.search(r"\.(xlsx|xlsm|xls|docx|zip|edoc|asice|7z|rar|pdf)$", i.filename, re.I): continue
                     b = i.filename.replace("\\", "/").rsplit("/", 1)[-1]
                     if b.startswith("~$") or b.lower().endswith(".pdf") and not VARDS.search(b): continue
@@ -186,8 +187,8 @@ def atlasi(l):
 # ---------- EIS ----------
 class NavSasniedzams(Exception): pass
 
-IZLAIST = re.compile(r"^\s*(iepirkuma .*)?līgum|vienošan|protokol|ziņojum|apkopojum|atbild|skaidrojum|priekšmeta.*prasības, \d+\.versija|ESPD|lēmum", re.I)
-PRIO = re.compile(r"apjom|daudzum|tām|DAS|nolikum|uzaicin", re.I)
+IZLAIST = re.compile(r"^\s*(iepirkuma .*)?līgum|vienošan|protokol|ziņojum|apkopojum|atbild|skaidrojum|vēsturisk|ESPD|lēmum|piedāvājumu atvēršan", re.I)
+PRIO = re.compile(r"priekšmeta.*prasīb|apjom|daudzum|tām|DAS|nolikum|uzaicin", re.I)
 
 def masivs(t, var):
     i = t.find(f"var {var} = ")
@@ -267,7 +268,7 @@ def viens(eis, x):
             time.sleep(PAUZE)
     if not any(p["t"] for p in sar) and x["lvc"]:
         w = [q for q in SATURS if q.startswith("*") or VARDS.search(q.rsplit("/", 1)[-1])]
-        for q in (w if len(w) > 6 else SATURS)[:45]: log("      ·", q[:170])
+        for q in (w if len(w) > 12 else SATURS)[:30]: log("      ·", q[:170])
     sar.sort(key=lambda p: p.pop("dd"))
     return atlasi(sar), kl
 
@@ -281,7 +282,7 @@ def saglaba(db):
 def main():
     f = OUT / "das.json"; db = json.loads(f.read_text("utf-8")) if f.exists() else {"ip": {}}
     ip = db["ip"]; visi = iepirkumi()
-    def vajag(e): return e is None or e.get("v", 1) < VERSIJA and e["s"] != "ok" or e["s"] == "err" and e["m"] < 3
+    def vajag(e): return e is None or e.get("v", 1) < VERSIJA and not any(p["t"] or p["aadt"] for p in e["l"]) or e["s"] == "err" and e["m"] < 3
     rinda = [x for x in visi if vajag(ip.get(x["id"]))]
     log(f"Ceļu iepirkumi: {len(visi)}, jāapstrādā: {len(rinda)}")
     beigas = time.time() + LAIKS_MIN * 60; ok = err = nav = 0; eis = Eis()
