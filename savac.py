@@ -116,6 +116,7 @@ AP = re.compile(r"apmal|bortakme|borta akme", re.I)
 AP_NE = re.compile(r"demont|nojauk|noņem|zāģ|griez|šuv|krās|tīrīš|mazgāš|utiliz|izved|remont|(gar|pie|zem|līdz) (\w+ )?apm|apma\w+ (betona )?pamat|caurul|kabe|rakš|frēz", re.I)
 BR = re.compile(r"bruģ|plātnīšu segum|betona plātņu segum|taktil\w* (plāk|plātn|segum)", re.I)
 BR_NE = re.compile(r"demont|nojauk|noņem|izjauk|zem (\w+ )?(bruģ|plātn)|remont|tīrīš|mazgāš|šuv|apstrād|utiliz|izved|transport|zāģ|griez|frēz|ģeo|bruģ\w* (seguma )?pamat|izlīdzinoš|krās", re.I)
+BR_LA = re.compile(r"laukakm", re.I); BR_NOG = re.compile(r"nogāz|tekn|nostiprin|gultn|grāv|krast|konus", re.I)   # laukakmens nogāzes nav bruģis; laukakmens ielu segums ir
 JB = re.compile(JV.pattern + r"|bruģēš|bruģējum|nostiprin|likšan", re.I)
 RAD = ("sk", "ct", "va", "rc", "ap", "br")
 def citi(n, u, q):
@@ -132,7 +133,7 @@ def citi(n, u, q):
     if m and CT.search(n): return None if CT_NE.search(n) else ("ct", q, bool(JV.search(n)))
     if m and AP.search(n): return None if AP_NE.search(n) else ("ap", q, bool(JV.search(n)))
     a, b = SK.search(n), BR.search(n)
-    if m2 and b and not (a and a.start() < b.start()): return None if BR_NE.search(n) else ("br", q, bool(JB.search(n)))
+    if m2 and b and not (a and a.start() < b.start()): return None if BR_NE.search(n) or BR_LA.search(n) and BR_NOG.search(n) else ("br", q, bool(JB.search(n)))
     if (m3 or m2) and (a := SK.search(n)) and not SK_NE.search(n) and not CT.search(n) and not ((b := ASF.search(n)) and b.start() < a.start()):
         return "sk", tilpums(), bool(JV.search(n))
     return None
