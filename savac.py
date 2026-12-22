@@ -1,10 +1,11 @@
 """Savāc darbu apjomu sarakstus no EIS pielikumiem un saglabā AADT un asfalta tonnas failā data/das.js.
 Katru iepirkumu apstrādā vienu reizi; kļūdas gadījumā mēģina vēl divas reizes nākamajās dienās."""
-import datetime as dt, html, io, json, os, re, subprocess, sys, tempfile, time, urllib.parse, urllib.request, zipfile
+import datetime as dt, html, io, json, os, re, shutil, subprocess, sys, tempfile, time, urllib.parse, urllib.request, zipfile
 from pathlib import Path
 import openpyxl
+import arhivs, cenas
 
-NO_GADA = int(os.getenv("NO_GADA", "2024"))          # no kura termiņa gada vākt
+NO_GADA = int(os.getenv("NO_GADA", "2019"))          # no kura termiņa gada vākt
 LAIKS_MIN = float(os.getenv("LAIKS_MIN", "45"))     # vienas palaišanas laika limits
 MAX_MB = int(os.getenv("MAX_MB", "600"))             # lielākus pielikumus izlaiž
 BLIVUMS = 2.5                                        # asfalta blīvums, t/m3
@@ -13,6 +14,7 @@ EIS = os.getenv("EIS", "https://www.eis.gov.lv/EKEIS")
 PAUZE = float(os.getenv("PAUZE", "1"))               # pauze starp lejupielādēm, s
 OUT = Path(os.getenv("OUT", Path(__file__).parent / "data"))
 LVC = "40003344207"
+CV = 1                                               # cenu nolasīšanas versija
 VERSIJA = 6                                          # palielina, kad uzlabo nolasīšanu: tukšos iepirkumus apstrādā no jauna
 CELI = re.compile(r"autoceļ|ceļa|ceļu|iel(a|as|u|ām)\b|segum|asfalt|brauktuv|stāvlaukum|velo|ietv|satiksm", re.I)
 MAXB = MAX_MB * 1024 * 1024
@@ -36,10 +38,14 @@ def iepirkumi():
     res = {}
     for r in api("package_show", id="iepirkumu-piedavajumu-atversanu-datu-grupa")["resources"]:
         m = re.search(r"20\d\d", r["name"])
-        if m and r.get("datastore_active") and int(m[0]) >= NO_GADA:
+        if m and r.get("datastore_active") and int(m[0]) >= max(NO_GADA, arhivs.LIDZ + 1):
             sql = ('SELECT DISTINCT "Iepirkuma_ID" id,"Iepirkuma_identifikacijas_numurs" nr,"Iepirkuma_nosaukums" n,"Pasutitaja_registracijas_numurs" pr,'
                    '"CPV_kods_galvenais_prieksmets" cpv,"Piedavajumu_iesniegsanas_termins_datums" t FROM "%s" WHERE "CPV_kods_galvenais_prieksmets" LIKE \'45%%\'' % r["id"])
             for x in api("datastore_search_sql", sql=sql)["records"]: res[str(int(float(x["id"])))] = x
+    for f in sorted((OUT / "arh").glob("20*.json")):
+        if int(f.name[:4]) < NO_GADA: continue
+        for x in json.loads(f.read_text("utf-8"))["b"]:
+            if x["cpv"].startswith("45"): res[x["id"]] = x
     out = []
     for i, x in res.items():
         d = re.search(r"(\d\d)\.(\d\d)\.(\d{4})", x["t"] or "")
@@ -256,9 +262,24 @@ class Eis:
 DIAG = [2]
 def self_diag(): DIAG[0] -= 1; return DIAG[0] >= 0
 
-def viens(eis, x):
+def nolasi_cenas(eis, x, docs):
+    """2019.-2025. gadam cenu portālā nav; tās ir EIS ģenerētajā apkopojumā. None = neizdevās."""
+    out, sl = [], 0
+    for d in docs:
+        if not re.search(r"finanšu piedāvājumu (apkopojum|kopsavilkum)|financial proposal", (d.get("TypeTitle") or "") + "|" + (d.get("Title") or ""), re.I): continue
+        try:
+            for f in eis.datnes(x["id"], d):
+                if not re.search(r"\.docx$", cl(f.get("Title")), re.I): continue
+                with tempfile.TemporaryDirectory() as td:
+                    q = Path(td) / "c"; eis.lejup(x["id"], d, f, q); out += cenas.cenas(q.read_bytes())
+        except Exception as e: sl += 1; log("    cenas: KĻŪDA", type(e).__name__, str(e)[:120])
+    return None if sl and not out else out
+
+def viens(eis, x, das=True, cen=False):
     t = eis.lapa(x["id"]); docs = masivs(t, "ActualDocuments_items")
     if docs is None: raise RuntimeError("EIS lapā nav dokumentu saraksta")
+    x["cenas"] = nolasi_cenas(eis, x, [d for d in docs if not d.get("IsRecalled")]) if cen else None
+    if not das: return [], 0
     docs = [d for d in docs if not d.get("IsRecalled") and not IZLAIST.search(d.get("Title") or "")]
     docs.sort(key=lambda d: (not re.search(r"priekšmeta.*prasīb", d.get("Title") or "", re.I), not PRIO.search(d.get("Title") or ""), d.get("Id") or 0))
     sar, kl = [], 0; SATURS.clear()
@@ -305,12 +326,13 @@ def viens(eis, x):
     for p in l: p.pop("pr", None)
     return l, kl
 
-def saglaba(db):
-    OUT.mkdir(parents=True, exist_ok=True)
-    db["laiks"] = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%MZ")
-    t = json.dumps(db, ensure_ascii=False, separators=(",", ":"), sort_keys=True)
-    for n, s in (("das.json", t), ("das.js", "window.EIS_DAS=" + t.replace("<", "\\u003c") + ";")):
-        q = OUT / (n + ".tmp"); q.write_text(s, "utf-8"); q.replace(OUT / n)
+def ielade():
+    """Datubāze: data/das/GGGG.json (pēc termiņa gada). Vecais kopējais das.json tiek sadalīts."""
+    return {f.stem: json.loads(f.read_text("utf-8"))["ip"] for f in (OUT / "das").glob("20*.json")}
+
+def saglaba(db, gads):
+    (OUT / "das").mkdir(parents=True, exist_ok=True); f = OUT / "das" / f"{gads}.json"; q = f.with_suffix(".tmp")
+    q.write_text(json.dumps(dict(laiks=dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%MZ"), ip=db[gads]), ensure_ascii=False, separators=(",", ":"), sort_keys=True), "utf-8"); q.replace(f)
 
 def publice():
     """Ik pēc 10 minūtēm ieliek līdz šim nolasīto repozitorijā, lai tas uzreiz redzams lapā."""
@@ -324,29 +346,43 @@ def publice():
     except Exception as e: log("    publicēt neizdevās, mēģinās vēlāk:", type(e).__name__)
 
 def main():
-    f = OUT / "das.json"; db = json.loads(f.read_text("utf-8")) if f.exists() else {"ip": {}}
-    for e in db["ip"].values():
-        for p in e["l"]: p["aadt"] = aadt(p["ar"]); p["heavy"] = aadt(p.get("hr") or p["heavy"])
-    ip = db["ip"]; visi = iepirkumi()
-    def vajag(e): return e is None or e.get("v", 1) < 6 or e.get("v", 1) < VERSIJA and not any(p["t"] or p["aadt"] for p in e["l"]) or e["s"] == "err" and e["m"] < 3
-    rinda = [x for x in visi if vajag(ip.get(x["id"]))]
+    shutil.rmtree(OUT / "izpete", ignore_errors=True)   # pagaidu izpētes faili
+    if arhivs.atjauno(api, OUT / "arh", log): publice()
+    db = ielade(); visi = iepirkumi(); vecs = OUT / "das.json"
+    if vecs.exists():
+        ip = json.loads(vecs.read_text("utf-8"))["ip"]
+        for x in visi:
+            if x["id"] in ip: db.setdefault(x["d"][:4], {}).setdefault(x["id"], ip[x["id"]])
+        for g in db: saglaba(db, g)
+        vecs.unlink(); (OUT / "das.js").unlink(missing_ok=True); log("Datubāze sadalīta pa gadiem"); publice()
+    def vajag_das(e): return e is None or e.get("v", 1) < 6 or e["v"] < VERSIJA and not any(p["t"] or p["aadt"] for p in e["l"]) or e["s"] == "err" and e["m"] < 3
+    def vajag_cen(x, e): return int(x["d"][:4]) <= arhivs.LIDZ and (e is None or e.get("cv", 0) < CV and e.get("cm", 0) < 3)
+    rinda = []
+    for x in visi:
+        e = db.setdefault(x["d"][:4], {}).get(x["id"]); a, b = vajag_das(e), vajag_cen(x, e)
+        if a or b: rinda.append((x, a, b))
     log(f"Ceļu iepirkumi: {len(visi)}, jāapstrādā: {len(rinda)}")
-    beigas = time.time() + LAIKS_MIN * 60; ok = err = nav = 0; eis = Eis(); pub = time.time()
-    for n, x in enumerate(rinda):
+    beigas = time.time() + LAIKS_MIN * 60; ok = err = nav = nc = 0; eis = Eis(); pub = time.time()
+    for n, (x, a, b) in enumerate(rinda):
         if time.time() > beigas: log("Laika limits. Pārējie nākamajā reizē:", len(rinda) - n); break
-        log(f"[{n + 1}/{len(rinda)}] {x['nr']} {x['n'][:80]}")
-        try: l, kl = viens(eis, x)
+        log(f"[{n + 1}/{len(rinda)}] {x['d'][:4]} {x['nr']} {x['n'][:80]}")
+        try: l, kl = viens(eis, x, a, b)
         except NavSasniedzams as e:
             nav += 1; log("    EIS nav sasniedzams:", e)
             if nav >= 2: log("Beidzu; nākamā palaišana turpinās."); break
             continue
-        except Exception as e: l, kl = [], 1; log("    KĻŪDA", type(e).__name__, str(e)[:200])
-        nav = 0; s = "ok" if l else "err" if kl else "nav"
-        ip[x["id"]] = dict(nr=x["nr"], s=s, v=VERSIJA, m=ip.get(x["id"], {}).get("m", 0) + 1, l=l); ok += s == "ok"; err += s == "err"
-        log(f"    -> {s}", "; ".join(f"{q['road']} {q['from']}-{q['to']} AADT {q['aadt']} {q['t']} t" for q in l))
-        saglaba(db)
+        except Exception as e: l, kl, x["cenas"] = [], 1, None; log("    KĻŪDA", type(e).__name__, str(e)[:200])
+        nav = 0; g = x["d"][:4]; e = dict(db[g].get(x["id"]) or dict(nr=x["nr"], s="nav", v=0, m=0, l=[]))
+        if a:
+            s = "ok" if l else "err" if kl else "nav"
+            e.update(s=s, v=VERSIJA, m=e.get("m", 0) + 1, l=l); ok += s == "ok"; err += s == "err"
+            log(f"    -> {s}", "; ".join(f"{q['road']} {q['from']}-{q['to']} AADT {q['aadt']} {q['t']} t" for q in l))
+        if b:
+            e["cm"] = e.get("cm", 0) + 1
+            if x["cenas"] is not None: e["cv"] = CV; e["c"] = x["cenas"]; nc += bool(x["cenas"]); log(f"    -> cenas: {len(x['cenas'])}")
+        db[g][x["id"]] = e; saglaba(db, g)
         if time.time() - pub > 600: publice(); pub = time.time()
         if n == 4 and err == 5: log("Pirmie pieci iepirkumi neizdevās; pārtraucu."); return 1
-    log(f"Gatavs. Atrasti: {ok}, kļūdas: {err}"); return 0
+    log(f"Gatavs. Saraksti: {ok}, cenas: {nc}, kļūdas: {err}"); return 0
 
 if __name__ == "__main__": sys.exit(main())
