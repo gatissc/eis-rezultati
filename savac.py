@@ -102,7 +102,7 @@ def galvene(rows, i):
             elif G_N.search(x): c.setdefault("n", j)
     return c if len(c) == 3 and len(set(c.values())) == 3 else None
 
-# ---------- šķembas m3, caurtekas m, virsmas apstrāde m2, reciklētais m3, apmales m, bruģis m2 ----------
+# ---------- šķembas m3, caurtekas m, virsmas apstrāde m2, reciklētais m3, apmales m, betona bruģis m2 ----------
 JV = re.compile(JA.pattern + r"|nomaiņ|montāž|uzstād|pagarin|pārbūv|iestrād|iebūv|būvēš|uzpild|atjaunoš|pastiprin|papildin", re.I)
 RC = re.compile(r"recikl|aukst\w* pārstrād|\bCB?TM\b|\bCBGM|aukstā veidā", re.I)
 RC_NE = re.compile(r"demont|nojauk|transport|izved|piegād|(?<!ne)pievieno|saistviela(s|i)?\b.*\b(piegāde|patēriņ)|utiliz|gruntē|kopšan", re.I)
@@ -114,9 +114,10 @@ SK = re.compile(r"minerālmat|šķemb|nesaistīt", re.I)
 SK_NE = re.compile(r"demont|nojauk|izlauz|noņem|mastik|krāvum|gabion|virsm\w* .*apstrād|piesūcin|gruntē|ierakum|rakšan|klātn|salizt|drenējoš|planēš|profilēš|frēz|pārvieto|utiliz|izved|zem (apg|balst|stab)|betonēš|ģeo", re.I)
 AP = re.compile(r"apmal|bortakme|borta akme", re.I)
 AP_NE = re.compile(r"demont|nojauk|noņem|zāģ|griez|šuv|krās|tīrīš|mazgāš|utiliz|izved|remont|(gar|pie|zem|līdz) (\w+ )?apm|apma\w+ (betona )?pamat|caurul|kabe|rakš|frēz", re.I)
-BR = re.compile(r"bruģ|plātnīšu segum|betona plātņu segum|taktil\w* (plāk|plātn|segum)", re.I)
+BR = re.compile(r"bruģ|\bnostal\w*|\bpri[zsc]ma\b|plātnīšu segum|betona plātņu segum|taktil\w* (plāk|plātn|segum)", re.I)
 BR_NE = re.compile(r"demont|nojauk|noņem|izjauk|zem (\w+ )?(bruģ|plātn)|remont|tīrīš|mazgāš|šuv|apstrād|utiliz|izved|transport|zāģ|griez|frēz|ģeo|bruģ\w* (seguma )?pamat|izlīdzinoš|krās", re.I)
-BR_LA = re.compile(r"laukakm", re.I); BR_NOG = re.compile(r"nogāz|tekn|nostiprin|gultn|grāv|krast|konus", re.I)   # laukakmens nogāzes nav bruģis; laukakmens ielu segums ir
+# tikai betona bruģis: bez laukakmens, dabīgā akmens un nogāžu/tekņu nostiprinājuma (NN-9)
+BR_AK = re.compile(r"laukakm|dabīg\w* (\(\w+\) )?(\w+ )?akme|dabīg\w* bruģ|kalt\w*\)? akme|granīta (\w+ )?(bruģ|akme|kub)|(?<!betona )\bakmens bruģ|nogāz|tekn|\bNN ?-? ?\d|nostiprin|gultn|grāv|krast|konus", re.I)
 JB = re.compile(JV.pattern + r"|bruģēš|bruģējum|nostiprin|likšan", re.I)
 RAD = ("sk", "ct", "va", "rc", "ap", "br")
 def citi(n, u, q):
@@ -133,7 +134,7 @@ def citi(n, u, q):
     if m and CT.search(n): return None if CT_NE.search(n) else ("ct", q, bool(JV.search(n)))
     if m and AP.search(n): return None if AP_NE.search(n) else ("ap", q, bool(JV.search(n)))
     a, b = SK.search(n), BR.search(n)
-    if m2 and b and not (a and a.start() < b.start()): return None if BR_NE.search(n) or BR_LA.search(n) and BR_NOG.search(n) else ("br", q, bool(JB.search(n)))
+    if m2 and b and not (a and a.start() < b.start()): return None if BR_NE.search(n) or BR_AK.search(n) else ("br", q, bool(JB.search(n)))
     if (m3 or m2) and (a := SK.search(n)) and not SK_NE.search(n) and not CT.search(n) and not ((b := ASF.search(n)) and b.start() < a.start()):
         return "sk", tilpums(), bool(JV.search(n))
     return None

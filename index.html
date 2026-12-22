@@ -55,7 +55,7 @@ details{margin:14px 0 40px;color:var(--mut);max-width:900px}summary{cursor:point
 <p>Vispārīgajām vienošanām kopējos griestus kā līguma summu nerāda; redzamas tikai to ietvaros noslēgto līgumu summas.</p>
 <p>AADT (vidējā diennakts intensitāte) un asfalta apjomu automātiski nolasa no darbu apjomu sarakstiem EIS pielikumos. Ja sarakstā AADT nav, lauks ir tukšs.</p>
 <p>Asfalta tonnas aprēķina no jaunbūvējamām asfalta kārtām: m² × biezums × 2,5 t/m³, un tām pieskaita apjomus, kas sarakstā jau doti tonnās. Demontāžu, frēzēšanu, bedrīšu un plaisu remontu neieskaita. Uzbraucot ar peli uz skaitļa, redzams aprēķins pa kārtām. Ja iepirkumam ir vairāki saraksti, tonnas summē, bet šķirošanai un Excel failā izmanto lielāko AADT.</p>
-<p>Šķembas: nesaistītu minerālmateriālu un šķembu kārtas m³; ja sarakstā ir m² un biezums, pārrēķina uz m³. Salizturīgo un drenējošo kārtu, šķembu mastikas asfaltu un demontāžu neieskaita. Caurtekas: jaunizbūvējamo un nomaināmo caurteku kopgarums. Virsmas apstrāde: ceļa seguma virsmas apstrādes laukums, bez betona virsmām. Reciklētais: reciklētās un citas aukstā veidā ar cementu vai bitumenu saistītās kārtas (CTM, CBTM, CBGM), m² × biezums. Apmales: visu veidu uzstādāmās apmales kopā. Bruģis: visu veidu bruģa segumi kopā, arī platformas un bruģētas nogāzes, izņemot nogāžu un tekņu nostiprinājumu ar laukakmeņiem. Demontāžu un remontu neieskaita. "–" nozīmē, ka sarakstā tādu darbu nav atrasts.</p>
+<p>Šķembas: nesaistītu minerālmateriālu un šķembu kārtas m³; ja sarakstā ir m² un biezums, pārrēķina uz m³. Salizturīgo un drenējošo kārtu, šķembu mastikas asfaltu un demontāžu neieskaita. Caurtekas: jaunizbūvējamo un nomaināmo caurteku kopgarums. Virsmas apstrāde: ceļa seguma virsmas apstrādes laukums, bez betona virsmām. Reciklētais: reciklētās un citas aukstā veidā ar cementu vai bitumenu saistītās kārtas (CTM, CBTM, CBGM), m² × biezums. Apmales: visu veidu uzstādāmās apmales kopā. Betona bruģis: visu veidu betona bruģa segumi kopā (arī Nostalit, Prizma u.c.) un bruģis, kam materiāls nav norādīts. Dabīgā akmens un laukakmens bruģi un nogāžu nostiprinājumu (NN-9) neieskaita. Demontāžu un remontu neieskaita. "–" nozīmē, ka sarakstā tādu darbu nav atrasts.</p>
 <p>Pasūtītāja tipu nosaka pēc nosaukuma un reģistrācijas numura. Ja tas nav pareizs, izvēlieties citu tieši tabulā; izvēle paliek šajā pārlūkā.</p></details></main>
 <script>
 const MUN=/novad|pašvaldīb|valstspils|rd iest|apvienības pārvalde|pilsētas/i;
@@ -206,7 +206,7 @@ async function load(){const my=++run,y=+$('y').value,m=+$('m').value;$('go').dis
   finally{if(my===run){$('go').disabled=false;draw()}}}
 /* ---- AADT un asfalta tonnas: data/das.js sagatavo GitHub darbs ---- */
 let DB={ip:{}};
-const RAD=[['sk','Šķembas, m³'],['ct','Caurtekas, m'],['va','Virsmas apstrāde, m²'],['rc','Reciklētais, m³'],['ap','Apmales, m'],['br','Bruģis, m²']];
+const RAD=[['sk','Šķembas, m³'],['ct','Caurtekas, m'],['va','Virsmas apstrāde, m²'],['rc','Reciklētais, m³'],['ap','Apmales, m'],['br','Betona bruģis, m²']];
 const n0=x=>x.toLocaleString('lv-LV'),kms=s=>(String(s??'').match(/\d+(?:[.,]\d+)?/g)||[]).map(x=>+x.replace(',','.'));
 const RAW='https://raw.githubusercontent.com/gatissc/eis-rezultati/main/data/';
 /* datubāzes fails: jaunākais no repozitorija, rezervē tas, kas ir blakus lapai */

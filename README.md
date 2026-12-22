@@ -4,7 +4,7 @@
 - `savac.py`: EIS pielikumos atrod darbu apjomu sarakstus un atjauno `data/das/`.
 - `arhivs.py`: 2019.–2025. gada dalībnieki un līgumi no data.gov.lv CSV failiem → `data/arh/GGGG-MM.json`.
 - `cenas.py`: 2019.–2025. gada cenas no EIS atvēršanas kopsavilkumiem.
-- `data/das/GGGG.json`: nolasītie AADT, asfalta tonnas, šķembas, caurtekas, virsmas apstrāde, reciklētais, apmales, bruģis un cenas.
+- `data/das/GGGG.json`: nolasītie AADT, asfalta tonnas, šķembas, caurtekas, virsmas apstrāde, reciklētais, apmales, betona bruģis un cenas.
 - `data/rindas/GGGG/`: sarakstu rindas (nosaukums, mērvienība, daudzums; bez cenām), lai jaunus rādītājus varētu aprēķināt bez EIS pārlasīšanas.
 - `.github/workflows/savac.yml`: palaišana reizi dienā (līdz 100 iepirkumiem) vai ar roku. Ja EIS prasa CAPTCHA, savācējs beidz darbu un to neapiet.
 
