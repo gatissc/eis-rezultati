@@ -16,3 +16,4 @@
 GitHub Pages privātam repozitorijam vajag maksas plānu. Bez tā repozitorijs jāveido publisks (tajā ir tikai publiski EIS dati).
 
 Iestatījumi (vides mainīgie): `NO_GADA`, `LAIKS_MIN`, `MAX_MB`.
+- Saite `#grafiks`: aktuālā gada līgumi ar CPV 45, kopsumma un 3 lielākie ieguvēji.
