@@ -16,7 +16,7 @@ PAUZE = float(os.getenv("PAUZE", "1"))               # pauze starp lejupielādē
 OUT = Path(os.getenv("OUT", Path(__file__).parent / "data"))
 LVC = "40003344207"
 CV = 1                                               # cenu nolasīšanas versija
-VERSIJA = 11                                          # palielina, kad uzlabo nolasīšanu: tukšos iepirkumus apstrādā no jauna
+VERSIJA = 12                                          # palielina, kad uzlabo nolasīšanu: tukšos iepirkumus apstrādā no jauna
 CELI = re.compile(r"autoceļ|ceļa|ceļu|iel(a|as|u|ām)\b|segum|asfalt|brauktuv|stāvlaukum|velo|ietv|satiksm", re.I)
 MAXB = MAX_MB * 1024 * 1024
 
@@ -106,20 +106,20 @@ def galvene(rows, i):
 # ---------- šķembas m3, caurtekas m, virsmas apstrāde m2, reciklētais m3, apmales m, betona bruģis m2 ----------
 JV = re.compile(JA.pattern + r"|nomaiņ|montāž|uzstād|pagarin|pārbūv|iestrād|iebūv|būvēš|uzpild|atjaunoš|pastiprin|papildin", re.I)
 RC = re.compile(r"recikl|aukst\w* pārstrād|\bCB?TM\b|\bCBGM|aukstā veidā", re.I)
-RC_NE = re.compile(r"novāk|aizvāk|demont|nojauk|transport|izved|piegād|pievienoš\w* recikl|^\W*(jaun\w* )?minerālm.*pievieno|saistviela(s|i)?\b.*\b(piegāde|patēriņ)|utiliz|gruntē|kopšan", re.I)
-RC_IZ = re.compile(r"^(?!.*(būvn|izbūv)).*(planēš|pievešan|izlīdzināšan)", re.I)   # tikai starpdarbs, ne kārta
-RC_KL = re.compile(r"recikl[ēe]t\w* (maisīj|materiāl).*(kārt|pamat).*(būvn|izbūv|ieklāš)", re.I)
+RC_NE = re.compile(r"pārvieto|frēzēšana(?!.*reciklēš)|novāk|aizvāk|demont|nojauk|transport|izved|piegād|pievienoš\w* recikl|^\W*(jaun\w* )?minerālm.*pievieno|saistviela(s|i)?\b.*\b(piegāde|patēriņ)|utiliz|gruntē|kopšan", re.I)
+RC_IZ = re.compile(r"^(?!.*(būvn|izbūv|reciklēšan)).*(planēš|pievešan|izlīdzināšan)", re.I)   # tikai starpdarbs, ne kārta
+RC_KL = re.compile(r"recikl[ēe]t\w* (maisīj|materiāl).*(būvn|izbūv|ieklāš)|^\W*recikl[ēe]ts maisījums", re.I)
 RC_PA = re.compile(r"aukst\w* pārstrād|reciklēšan", re.I)
 VA = re.compile(r"virsm\w*\s+(\w+\s+){0,2}apstrād|\bVA[AG]K?\d?\b", re.I)
-VA_NE = re.compile(r"novāk|aizvāk|beton|smilšu|spārn|caurtek|impregn|hidrofob|tilt|balst|metāl|tēraud|kok[au]|krās|bedr|plais|sien|kāpn|laidum|bruģ|demont|nojauk|frēz", re.I)
+VA_NE = re.compile(r"novāk|aizvāk|beton|smilšu|spārn|caurtek|impregn|hidrofob|tilt|balst|metāl|tēraud|kok[au]|krāsoš|bedr|plais|sien|kāpn|laidum|bruģ|demont|nojauk|frēz", re.I)
 CT = re.compile(r"caurtek", re.I)
-CT_NE = re.compile(r"novāk|aizpild|saīsin|aizvāk|demont|nojauk|tīrīš|remont|šuv|virsm|betonē|nostipr|\bgal(a|u|i|iem)\b|skalo|pagaidu|apsek|rakš|būvbedr|izolāc|gultn|grāv|tranšej|marķ|pamat\w* (izbūv|ierīk|būvn)|segum|zīm|margu|barjer|hermēt|bojājum\w* novērš", re.I)
+CT_NE = re.compile(r"novāk|aizpild|saīsin|aizvāk|demont|nojauk|tīrīš|remont|šuv|virsm|betonē|nostipr|gal\w* (atbalst|sien|betonē|uzga)|uzgaļ|skalo|pagaidu|apsek|rakš|būvbedr|izolāc|gultn|grāv|tranšej|marķ|pamat\w* (izbūv|ierīk|būvn)|segum|zīm|margu|barjer|hermēt|bojājum\w* novērš", re.I)
 SK = re.compile(r"minerālmat|šķemb|nesaistīt", re.I)
-SK_NE = re.compile(r"novāk|augu zem|aizvāk|demont|nojauk|izlauz|noņem|mastik|krāvum|gabion|virsm\w* .*apstrād|piesūcin|gruntē|ierakum|rakšan|klātn|salizt|drenējoš|planēš|(?<!uzpildīšana, )(?<!uzpildīšana,)profilēš|frēz|pārvieto|utiliz|izved|zem (apg|balst|stab)|bedr|bojājum|betonēš|ģeo", re.I)
+SK_NE = re.compile(r"iesēdum|izstrād|atdalīš|cementa jav|laukakm.*uz .*(šķemb|minerālm)|^betona? .*uz |novāk|augu zem|aizvāk|demont|nojauk|izlauz|noņem|mastik|krāvum|gabion|virsm\w* .*apstrād|piesūcin|gruntē|ierakum|rakšan|klātn|salizt|drenējoš|planēš|frēz|pārvieto|utiliz|izved|zem (apg|balst|stab)|bedr|bojājum|betonēš|ģeo", re.I)
 AP = re.compile(r"apmal|bortakme|borta akme", re.I)
-AP_NE = re.compile(r"novāk|izņem|koriģ|aizvāk|demont|nojauk|noņem|zāģ|griez|šuv|krās|tīrīš|mazgāš|utiliz|izved|remont|(gar|pie|zem|līdz) (\w+ )?apm|apma\w+ (betona )?pamat|caurul|kabe|rakš|frēz|hermēt|karnīz|korekcij|bojājum", re.I)
+AP_NE = re.compile(r"PVC|novāk|izņem|koriģ|aizvāk|demont|nojauk|noņem|zāģ|griez|šuv|krāsoš|tīrīš|mazgāš|utiliz|izved|remont|(gar|pie|zem|līdz) (\w+ )?apm|apma\w+ (betona )?pamat|caurul|kabe|rakš|frēz|hermēt|karnīz|korekcij|bojājum", re.I)
 BR = re.compile(r"bruģ|\bnostal\w*|\bpri[zsc]ma\b|plātnīšu segum|betona plātņu segum|taktil\w* (plāk|plātn|segum)", re.I)
-BR_NE = re.compile(r"novāk|aizvāk|demont|nojauk|noņem|izjauk|zem (\w+ )?(bruģ|plātn)|remont|tīrīš|mazgāš|šuv|apstrād|utiliz|izved|transport|zāģ|griez|frēz|ģeo|bruģ\w* (seguma )?pamat|izlīdzinoš|krās|bojājum", re.I)
+BR_NE = re.compile(r"novāk|aizvāk|demont|nojauk|noņem|izjauk|zem (\w+ )?(bruģ|plātn)|remont|tīrīš|mazgāš|šuv|apstrād|utiliz|izved|transport|zāģ|griez|frēz|ģeo|bruģ\w* (seguma )?pamat|izlīdzinoš|krāsoš|bojājum", re.I)
 # tikai betona bruģis: bez laukakmens, dabīgā akmens un nogāžu/tekņu nostiprinājuma (NN-9)
 BR_AK = re.compile(r"laukakm|dabīg\w* (\(\w+\) )?(\w+ )?akme|dabīg\w* bruģ|kalt\w*\)? akme|granīta (\w+ )?(bruģ|akme|kub)|(?<!betona )\bakmens bruģ|nogāz|tekn|\bNN ?-? ?\d|nostiprin|gultn|grāv|krast|konus", re.I)
 JB = re.compile(JV.pattern + r"|bruģēš|bruģējum|nostiprin|likšan", re.I)
@@ -133,13 +133,13 @@ def citi(n, u, q):
         if m3: return q
         b = BIEZ.search(FRAK.sub(' ', n))
         return q * float(b[1].replace(",", ".")) / (100 if b[2].lower() == "cm" else 1000) if b else None
-    if RC.search(n): return ("rc", tilpums(), True) if (m3 or m2) and not RC_NE.search(n) and not RC_IZ.search(n) else None
+    if RC.search(n): return ("rc", tilpums(), True) if (m3 or m2) and not RC_NE.search(re.sub(r"un transportēšan\w*", "", n, flags=re.I)) and not RC_IZ.search(n) else None
     if VA.search(n) and not VA_NE.search(n): return ("va", q, True) if m2 else None
-    if m and CT.search(n): return None if CT_NE.search(re.sub(r'gal[au] pagarin', 'pagarin', n, flags=re.I)) else ("ct", q, bool(JV.search(n)))
+    if m and CT.search(n): return None if CT_NE.search(n) else ("ct", q, bool(JV.search(n)))
     if m and AP.search(n): return None if AP_NE.search(n) else ("ap", q, bool(JV.search(n)))
     a, b = SK.search(n), BR.search(n)
-    if m2 and b and not (a and a.start() < b.start()) and not re.match(r"\W*pamat", n, re.I): return None if BR_NE.search(re.sub(r"izmantojot demont\w+", "", n, flags=re.I)) or BR_AK.search(n) else ("br", q, bool(JB.search(n)))
-    if (m3 or m2) and (a := SK.search(n)) and not SK_NE.search(n) and not ((c := CT.search(n)) and (m2 or c.start() < a.start())) and not ((b := ASF.search(n)) and b.start() < a.start()):
+    if m2 and b and not (a and a.start() < b.start()) and not re.match(r"\W*pamat", n, re.I): return None if BR_NE.search(re.sub(r"izmantojot (iepriekš )?demont\w+", "", n, flags=re.I)) or BR_AK.search(n) else ("br", q, bool(JB.search(n)))
+    if (m3 or m2) and (a := SK.search(n)) and not SK_NE.search(n) and (not re.search("profilēš", n, re.I) or re.search("būvn|izbūv|uzpild", n, re.I)) and not ((c := CT.search(n)) and c.start() < a.start()) and not ((b := ASF.search(n)) and b.start() < a.start()):
         return "sk", tilpums(), bool(JV.search(n))
     return None
 
@@ -159,6 +159,7 @@ def citi_kopa(rindas):
     # ja ir gan pārstrāde, gan reciklētā maisījuma kārtas būvniecība, tas ir viens materiāls: skaita ieklāto kārtu
     kl = [x for x in g["rc"] if RC_KL.search(x[0]) and x[3]]
     par = [x for x in g["rc"] if RC_PA.search(x[0]) and x not in kl] if kl else []
+    if sum(x[3] for x in kl) < sum(x[3] or 0 for x in par) / 2: par = []   # ieklāta tikai neliela daļa: tie ir atsevišķi darbi
     g["rc"] = [x for x in g["rc"] if x not in par]
     for k, l in g.items():
         w = [x for x in l if x[4]] or [x for x in l if x[1].lower().replace("²", "2").startswith("m2") and x[3]] or l
