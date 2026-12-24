@@ -16,7 +16,7 @@ PAUZE = float(os.getenv("PAUZE", "1"))               # pauze starp lejupielādē
 OUT = Path(os.getenv("OUT", Path(__file__).parent / "data"))
 LVC = "40003344207"
 CV = 1                                               # cenu nolasīšanas versija
-VERSIJA = 13                                          # palielina, kad uzlabo nolasīšanu: tukšos iepirkumus apstrādā no jauna
+VERSIJA = 14                                          # palielina, kad uzlabo nolasīšanu: tukšos iepirkumus apstrādā no jauna
 CELI = re.compile(r"autoceļ|ceļa|ceļu|iel(a|as|u|ām)\b|segum|asfalt|brauktuv|stāvlaukum|velo|ietv|satiksm", re.I)
 MAXB = MAX_MB * 1024 * 1024
 
@@ -72,15 +72,18 @@ def lv(x): return f"{x:,.0f}".replace(",", " ")
 
 ASF = re.compile(r"asfalt|(^|\s)(AC|SMA)\s?\d", re.I)
 NE = re.compile(r"hidroizol|demont|frēz|bedr|plais|zāģ|griez|savienoj|apstrād|gruntē|ģeo|uzlaušan|pārvietošan|šuv|platform|skatak|remontzon", re.I)
-JA = re.compile(r"būvniec|izbūv|ieklāš|labošan|izlīdzin|uzklāš|remont|ierīkoš", re.I)
+JA = re.compile(r"būvniec|izbūv|atjaunoš|ieklāš|labošan|izlīdzin|uzklāš|remont|ierīkoš", re.I)
 FRAK = re.compile(r"\d+(,\d+)?\s*/\s*\d+(,\d+)?\s*(mm)?", re.I)   # frakcija 0/45mm nav biezums
 BIEZ = re.compile(r"(\d+(?:[.,]\d+)?)\s*(cm|mm)(?![²2a-zā-ž])", re.I)
 
+PAPILD = re.compile(r"\s*(?:[,;(+]|\bun\b|\bar\b|\bieskaitot\b|\bt\.\s?sk\.?|\btai skaitā)\s*(?:[^,;(]{0,60}?)(?:gruntē|šuv|griez|zāģ|savienoj).*$", re.I)
 def karta(n, u, q, bez_verba=False):
     """None = nav asfalta kārta; (tonnas vai None, apraksts)"""
+    if n: n = PAPILD.sub("", n) if ASF.search(PAPILD.sub("", n)) else n     # "... būvniecība 4 cm, gruntēšana": papilddarbs kārtu neizslēdz
     if not n or not q or q <= 0 or not ASF.search(n) or NE.search(n) or bool(JA.search(n)) == bez_verba: return None
     if bez_verba and NE2.search(n) or RC.search(n) or re.search(r"minerālm|nesaist|salizt|ierakum|šķemb(?!u mast)", n[:ASF.search(n).start()], re.I): return None
     u = u.lower().replace("²", "2").replace("³", "3").replace(" ", "").strip(".")
+    if u not in ("t", "tn", "tonnas", "tonna", "m3", "kub.m", "m2", "kv.m"): return None
     x = None
     if u in ("t", "tn", "tonnas", "tonna"): x = q
     elif u in ("m3", "kub.m"): x = q * BLIVUMS
@@ -171,6 +174,21 @@ def citi_kopa(rindas):
     return {**out, "d2": det, **({"nb": nb} if nb else {})}
 def ir(p): return bool(p["t"] or any(p.get(k) for k in RAD))
 
+MV = {"m", "m2", "m²", "m3", "m³", "t", "tn", "gab", "gb", "gab.", "kpl", "kpl.", "kompl", "kompl.", "km", "kg", "tek.m", "obj", "obj."}
+def pec_satura(rows):
+    """Ja galveni neatpazīst: mērvienību kolonna, blakus tai daudzums, pa kreisi garākais teksts. Atdod (kolonnas, pirmā rinda)."""
+    sk = {}
+    for i, r0 in enumerate(rows):
+        for j, x in enumerate(r0):
+            if isinstance(x, str) and cl(x).lower() in MV: sk.setdefault(j, []).append(i)
+    if not sk: return None
+    u = max(sk, key=lambda j: len(sk[j])); rr = sk[u]
+    if len(rr) < 4 or u == 0: return None
+    q = next((j for j in (u + 1, u + 2, u - 1) if sum(j < len(rows[i]) and num(rows[i][j]) is not None for i in rr) >= .6 * len(rr)), None)
+    if q is None: return None
+    n = max((j for j in range(u) if j != q), key=lambda j: sum(len(cl(rows[i][j])) for i in rr), default=None)
+    return None if n is None or sum(len(cl(rows[i][n])) for i in rr) < 8 * len(rr) else (dict(n=n, u=u, q=q), rr[0] - 1)
+
 IZL, PARI = [], []      # PARI: saraksti, kuros nekas neatbilst; glabā, lai vēlāk var pārrēķināt
 def lapa(rows, fails):
     h, hr, c = {}, None, None
@@ -180,7 +198,9 @@ def lapa(rows, fails):
         for k, p in dict(road=r"ceļa numurs", name=r"ceļa nosaukums", **{"from": r"km no", "to": r"km līdz"}, hr=r"AADT\s*j?\s*,?\s*kravas", ar=r"AADT\s*$").items():
             if re.match(p, a, re.I): h[k] = v
         if any(G_U.search(x.replace("-", "")) for x in t if len(x) < 60) and (c := galvene(rows, i)): hr = i; break
-    if hr is None: return None
+    if hr is None:
+        if not (z := pec_satura(rows)): return None
+        c, hr = z
     R = [[cl(r[c["n"]])[:300], cl(r[c["u"]])[:20], q] for r in rows[hr + 1:] if len(r) > max(c.values()) and (q := num(r[c["q"]])) and re.search(r"[^\W\d]", cl(r[c["n"]]))]
     p = rekini(h, R, fails)
     if p: p["_r"] = dict(h=h, r=R)
@@ -227,8 +247,30 @@ def parrekini(x):
         if p := rekini(a["h"], a["r"], a["file"]): out.append({**p, **({"lot": a["lot"]} if "lot" in a else {})})
     return out
 
+def xlsx_xml(buf, f):
+    """Rezerves lasītājs failiem, ko openpyxl neatver (bojāti stili u.c.)."""
+    import xml.etree.ElementTree as ET
+    N = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"; out = []
+    with zipfile.ZipFile(io.BytesIO(buf)) as z:
+        nn = z.namelist(); sst = [] if "xl/sharedStrings.xml" not in nn else ["".join(t.text or "" for t in si.iter(N + "t")) for si in ET.fromstring(z.read("xl/sharedStrings.xml")).iter(N + "si")]
+        for w in sorted(x for x in nn if re.fullmatch(r"xl/worksheets/sheet\d+\.xml", x)):
+            rows = []
+            for r0 in ET.fromstring(z.read(w)).iter(N + "row"):
+                v = [None] * 40
+                for k in r0.iter(N + "c"):
+                    j = 0
+                    for ch in re.match(r"[A-Z]+", k.get("r") or "A")[0]: j = j * 26 + ord(ch) - 64
+                    x = k.find(N + "v"); t = k.get("t")
+                    if j > 40: continue
+                    if t == "inlineStr": v[j - 1] = "".join(q.text or "" for q in k.iter(N + "t"))
+                    elif x is not None and x.text: v[j - 1] = sst[int(x.text)] if t == "s" else x.text if t in ("str", "e") else float(x.text)
+                rows.append(v)
+            if p := lapa(rows[:6000], f): out.append(p)
+    return out
+
 def xlsx(buf, f):
-    wb = openpyxl.load_workbook(io.BytesIO(buf), data_only=True, read_only=True)
+    try: wb = openpyxl.load_workbook(io.BytesIO(buf), data_only=True, read_only=True)
+    except Exception: return xlsx_xml(buf, f)
     out = []
     for ws in wb.worksheets:
         if ws.sheet_state != "visible": continue
@@ -273,7 +315,7 @@ def staiga(src, vards, dz=0):
     out = []; ext = vards.lower().rsplit(".", 1)[-1]
     try:
         if ext in ("xlsx", "xlsm"): return xlsx(src if isinstance(src, bytes) else src.read_bytes(), vards)
-        if ext == "docx": return docx(src if isinstance(src, bytes) else src.read_bytes(), vards) if VARDS.search(vards) else []
+        if ext == "docx": return docx(src if isinstance(src, bytes) else src.read_bytes(), vards) if VARDS.search(vards) or re.search(r"pielik|specif|nolik|finan", vards, re.I) else []
         if ext == "xls": return xls(src if isinstance(src, bytes) else src.read_bytes(), vards)
         if ext == "pdf": return pdf(src if isinstance(src, bytes) else src.read_bytes(), vards) if VARDS.search(vards) else []
         if dz > 5: return []
@@ -392,6 +434,18 @@ def nolasi_cenas(eis, x, docs):
         except Exception as e: sl += 1; log("    cenas: KĻŪDA", type(e).__name__, str(e)[:120])
     return None if sl and not out else out
 
+def galvu_logs(buf, nos):
+    """Ja izklājlapā sarakstu neatrod, žurnālā ieraksta tās uzbūvi (bez skaitļiem), lai lasītāju var papildināt."""
+    try:
+        if nos.lower().endswith("xls"): return
+        for ws in openpyxl.load_workbook(io.BytesIO(buf), data_only=True, read_only=True).worksheets[:8]:
+            ws.reset_dimensions(); g = []
+            for r0 in ws.iter_rows(values_only=True, max_row=25, max_col=12):
+                t = [cl(v)[:26] if isinstance(v, str) else "#" if v is not None else "" for v in r0]
+                if sum(bool(v) for v in t) > 2: g.append("|".join(t))
+            log("      lapa", ws.title, ws.sheet_state, "::", " // ".join(g[:4])[:420])
+    except Exception as e: log("      uzbūvi nevar nolasīt", type(e).__name__)
+
 def viens(eis, x, das=True, cen=False):
     t = eis.lapa(x["id"]); docs = masivs(t, "ActualDocuments_items")
     if docs is None: raise RuntimeError("EIS lapā nav dokumentu saraksta")
@@ -424,10 +478,11 @@ def viens(eis, x, das=True, cen=False):
                     if nos.lower().endswith(("xlsx", "docx", "zip")) and not gal.startswith(b"PK") and self_diag():
                         log("      ieraksts:", json.dumps(f, ensure_ascii=False)[:1500]); log("      dokuments:", json.dumps(d, ensure_ascii=False)[:900])
                         log("      atbilde:", n, "B", cl(re.sub(r"<script.*?</script>|<style.*?</style>|<[^>]+>", " ", gal.decode("utf-8", "replace"), flags=re.S))[:600])
-                    at = staiga(q, nos)
+                    at = staiga(q, nos); q_buf = q.read_bytes() if n < 5e6 else b""
                 log(f"    {vards[:50]} / {nos[:60]} ({n / 1048576:.1f} MB): saraksti {len(at)}")
                 if x["lvc"] and at and not sum(p["t"] for p in at):
                     for q0 in IZL[:14]: log("      izslēgts:", q0)
+                if not at and re.search(r"\.xls[xm]?$", nos, re.I): galvu_logs(q_buf, nos)
                 IZL.clear()
                 for p in at:
                     m = re.search(r"(\d+)\s*\.\s*(?:iepirkuma\s+)?da[ļl]", vards + " / " + nos + " / " + p.pop("path", ""), re.I)
