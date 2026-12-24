@@ -17,3 +17,4 @@ GitHub Pages privātam repozitorijam vajag maksas plānu. Bez tā repozitorijs j
 
 Iestatījumi (vides mainīgie): `NO_GADA`, `LAIKS_MIN`, `MAX_MB`.
 - Saite `#grafiks`: aktuālā gada līgumi ar CPV 45, kopsumma un 3 lielākie ieguvēji.
+- Līguma datums un darbu ilgums (plānotais izpildes termiņš) ir no data.gov.lv; 2019.–2025. gadam tos `arhivs.py` ieraksta arhīvā.

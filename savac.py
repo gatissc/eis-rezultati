@@ -549,7 +549,7 @@ def main():
     if di.get("d") != sod: di = dict(d=sod, n=0, captcha=0)
     def diena(**k): di.update(k); df.write_text(json.dumps(di))
     if di["captcha"]: log("EIS šodien jau prasīja CAPTCHA; turpinās rīt."); return 0
-    lim = MAX_IEP if os.getenv("GITHUB_EVENT_NAME") == "workflow_dispatch" else MAX_IEP - di["n"]
+    lim = min(MAX_IEP, 2 * MAX_IEP - di["n"]) if os.getenv("GITHUB_EVENT_NAME") == "workflow_dispatch" else MAX_IEP - di["n"]
     if lim <= 0: log("Šodienas apjoms jau nolasīts."); return 0
     beigas = time.time() + LAIKS_MIN * 60; ok = err = nav = nc = 0; eis = Eis(); pub = time.time()
     for n, (x, a, b) in enumerate(rinda):
