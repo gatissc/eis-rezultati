@@ -6,7 +6,7 @@
 - `cenas.py`: 2019.–2025. gada cenas no EIS atvēršanas kopsavilkumiem.
 - `data/das/GGGG.json`: nolasītie AADT, asfalta tonnas, šķembas, caurtekas, virsmas apstrāde, reciklētais, apmales, betona bruģis un cenas. Lapā no tiem rāda tikai asfaltu, virsmas apstrādi un cenas.
 - `data/rindas/GGGG/`: sarakstu rindas (nosaukums, mērvienība, daudzums; bez cenām), lai jaunus rādītājus varētu aprēķināt bez EIS pārlasīšanas.
-- `.github/workflows/savac.yml`: palaišana reizi dienā (līdz 100 iepirkumiem) vai ar roku. Ja EIS prasa CAPTCHA, savācējs beidz darbu un to neapiet.
+- `.github/workflows/savac.yml`: līdz 100 iepirkumiem dienā; ja EIS nav sasniedzams, mēģina vēl trīs reizes tajā pašā dienā. Var palaist arī ar roku. Ja EIS prasa CAPTCHA, savācējs beidz darbu un to neapiet.
 
 ## Uzstādīšana
 1. Izveidojiet GitHub repozitoriju un ielieciet tajā visus failus, arī mapi `.github`.

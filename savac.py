@@ -16,7 +16,7 @@ PAUZE = float(os.getenv("PAUZE", "1"))               # pauze starp lejupielādē
 OUT = Path(os.getenv("OUT", Path(__file__).parent / "data"))
 LVC = "40003344207"
 CV = 1                                               # cenu nolasīšanas versija
-VERSIJA = 12                                          # palielina, kad uzlabo nolasīšanu: tukšos iepirkumus apstrādā no jauna
+VERSIJA = 13                                          # palielina, kad uzlabo nolasīšanu: tukšos iepirkumus apstrādā no jauna
 CELI = re.compile(r"autoceļ|ceļa|ceļu|iel(a|as|u|ām)\b|segum|asfalt|brauktuv|stāvlaukum|velo|ietv|satiksm", re.I)
 MAXB = MAX_MB * 1024 * 1024
 
@@ -412,7 +412,8 @@ def viens(eis, x, das=True, cen=False):
             pilns = cl(f.get("Title")) or "datne"          # EIS veidnēm: "Darbu apjomu saraksta veidne (DAS.xlsx)"
             SATURS.append("* " + vards[:40] + " / " + pilns)
             nos = m[1] if (m := re.search(r"\(((?:[^()]|\([^()]*\))*\.\w{2,5})\)\s*$", pilns)) else pilns
-            if prasibas and not APJ.search(pilns): continue
+            # pašvaldībām saraksts mēdz būt "Finanšu piedāvājums (….xlsx)", tāpēc izklājlapas atver visas
+            if prasibas and not (APJ.search(pilns) or re.search(r"\.xls[xm]?$", nos, re.I) or re.search(r"finan\w* *_?pied|cenu? pied", pilns, re.I)): continue
             if not re.search(r"\.(xlsx|xlsm|xls|docx|zip|edoc|asice|7z|rar|pdf)$", nos, re.I): continue
             if nos.lower().endswith(".pdf") and not VARDS.search(nos): continue
             try:
@@ -487,10 +488,17 @@ def main():
     for x in visi:
         e = db.setdefault(x["d"][:4], {}).get(x["id"]); a, b = vajag_das(x, e), vajag_cen(x, e)
         if a or b: rinda.append((x, a, b))
+    sv = (dt.date.today() - dt.timedelta(days=45)).strftime("%Y%m%d"); rinda.sort(key=lambda q: q[0]["d"] < sv)   # svaigākie vispirms
     log(f"Ceļu iepirkumi: {len(visi)}, jāapstrādā: {len(rinda)}")
+    df = OUT / "diena.json"; sod = dt.date.today().isoformat(); di = json.loads(df.read_text()) if df.exists() else {}
+    if di.get("d") != sod: di = dict(d=sod, n=0, captcha=0)
+    def diena(**k): di.update(k); df.write_text(json.dumps(di))
+    if di["captcha"]: log("EIS šodien jau prasīja CAPTCHA; turpinās rīt."); return 0
+    lim = MAX_IEP if os.getenv("GITHUB_EVENT_NAME") == "workflow_dispatch" else MAX_IEP - di["n"]
+    if lim <= 0: log("Šodienas apjoms jau nolasīts."); return 0
     beigas = time.time() + LAIKS_MIN * 60; ok = err = nav = nc = 0; eis = Eis(); pub = time.time()
     for n, (x, a, b) in enumerate(rinda):
-        if n >= MAX_IEP: log("Dienas apjoms sasniegts. Pārējie nākamajās dienās:", len(rinda) - n); break
+        if n >= lim: log("Dienas apjoms sasniegts. Pārējie nākamajās dienās:", len(rinda) - n); break
         if time.time() > beigas: log("Laika limits. Pārējie nākamajā reizē:", len(rinda) - n); break
         log(f"[{n + 1}/{len(rinda)}] {x['d'][:4]} {x['nr']} {x['n'][:80]}")
         try: l, kl = viens(eis, x, a, b)
@@ -499,7 +507,7 @@ def main():
             if nav >= 2: log("Beidzu; nākamā palaišana turpinās."); break
             continue
         except Atteikums as e:
-            log("    EIS dokumentus vairs neizsniedz (CAPTCHA vai ierobežojums):", e); log("Beidzu; nākamā palaišana turpinās."); break
+            diena(captcha=1); log("    EIS dokumentus vairs neizsniedz (CAPTCHA vai ierobežojums):", e); log("Beidzu; nākamā palaišana turpinās."); break
         except Exception as e: l, kl, x["cenas"] = [], 1, None; log("    KĻŪDA", type(e).__name__, str(e)[:200])
         nav = 0; g = x["d"][:4]; e = dict(db[g].get(x["id"]) or dict(nr=x["nr"], s="nav", v=0, m=0, l=[]))
         if a:
@@ -510,7 +518,7 @@ def main():
         if b:
             e["cm"] = e.get("cm", 0) + 1
             if x["cenas"] is not None: e["cv"] = CV; e["c"] = x["cenas"]; nc += bool(x["cenas"]); log(f"    -> cenas: {len(x['cenas'])}")
-        db[g][x["id"]] = e; saglaba(db, g)
+        db[g][x["id"]] = e; saglaba(db, g); diena(n=di["n"] + 1)
         if time.time() - pub > 600: publice(); pub = time.time()
         if n == 4 and err == 5: log("Pirmie pieci iepirkumi neizdevās; pārtraucu."); return 1
     log(f"Gatavs. Saraksti: {ok}, cenas: {nc}, kļūdas: {err}"); return 0
