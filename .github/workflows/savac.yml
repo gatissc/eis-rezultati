@@ -1,7 +1,7 @@
 name: Savākt darbu apjomu sarakstus
 on:
   schedule:
-    - cron: "23 3 * * *"
+    - cron: "23 3,8,13,18 * * *"   # 100 iepirkumi dienā; vēlākās reizes strādā tikai tad, ja agrāk EIS nebija sasniedzams
   workflow_dispatch:
 permissions:
   contents: write
