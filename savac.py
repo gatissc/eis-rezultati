@@ -16,6 +16,8 @@ PAUZE = float(os.getenv("PAUZE", "1"))               # pauze starp lejupielādē
 OUT = Path(os.getenv("OUT", Path(__file__).parent / "data"))
 LVC = "40003344207"
 CV = 1                                               # cenu nolasīšanas versija
+# daudzdaļu iepirkumi, kuros visas daļas ir vienā failā: vienreiz jāpārlasa, lai daļu noteiktu pēc lapas nosaukuma
+PARLASI = set("""KAP 2026/5|DNP 2026/9K|TNP 2026/24|BNP 2026/18 AK|TNP 2026/36|DNP 2026/34K|TNP 2026/94|DPPA 2026/22|LNP 2026/14|MNP 2026/01|RDĪD 2026/21|DAP 2026/6|SKS 2026/03|KAP 2026/002B|JNP 2026/17|NAP 2026/4|AMD 2026/18|LNP 2026/42|ĶNP 2026/31|VNP 2026/053AK|JNP 2026/53|JNP 2026/57|JNP 2026/67|KNP 2026/13|VNP 2026/083AK|JNP 2026/70|KNP 2026/19|AMD 2026/88""".split("|"))
 VERSIJA = 15                                          # palielina, kad uzlabo nolasīšanu: tukšos iepirkumus apstrādā no jauna
 LASA = 14        # EIS pārlasa tikai par šo vecākus ierakstus; jaunākos pārrēķina no saglabātajām rindām
 CELI = re.compile(r"autoceļ|ceļa|ceļu|iel(a|as|u|ām)\b|segum|asfalt|brauktuv|stāvlaukum|velo|ietv|satiksm", re.I)
@@ -191,7 +193,14 @@ def pec_satura(rows):
     return None if n is None or sum(len(cl(rows[i][n])) for i in rr) < 8 * len(rr) else (dict(n=n, u=u, q=q), rr[0] - 1)
 
 IZL, PARI = [], []      # PARI: saraksti, kuros nekas neatbilst; glabā, lai vēlāk var pārrēķināt
-def lapa(rows, fails):
+DALA = re.compile(r"(?<![\d.,])(\d{1,2})\s*[._-]*\s*(?:iepirkuma\s+)?(?:priekšmeta\s+)?da[ļl](?:a|as|ai|u|_|\b)|\bda[ļl]a[\s._-]*(?:nr\.?\s*)?(\d{1,2})(?![\d,]|\.\d)", re.I)
+def virsr_dala(*teksti):
+    """Daļas numurs no lapas nosaukuma vai virsraksta; None, ja nav vai minētas vairākas."""
+    for t in teksti:
+        if re.search(r"\d\s*\.?\s*(?:un|,|-|–|/)\s*\d{1,2}\s*\.?\s*da[ļl]", cl(t), re.I): return None
+        n = {int(m[1] or m[2]) for m in DALA.finditer(cl(t))} - {0}
+        if n: return n.pop() if len(n) == 1 else None
+def lapa(rows, fails, virsr=""):
     h, hr, c = {}, None, None
     for i, r in enumerate(rows[:400]):
         a, t = cl(r[0]) if r else "", [cl(x) for x in r]
@@ -204,8 +213,9 @@ def lapa(rows, fails):
         c, hr = z
     R = [[cl(r[c["n"]])[:300], cl(r[c["u"]])[:20], q] for r in rows[hr + 1:] if len(r) > max(c.values()) and (q := num(r[c["q"]])) and re.search(r"[^\W\d]", cl(r[c["n"]]))]
     p = rekini(h, R, fails)
-    if p: p["_r"] = dict(h=h, r=R)
-    elif len(R) > 2 and len(PARI) < 40: PARI.append(dict(file=fails, h=h, r=R))
+    ld = virsr_dala(virsr, " | ".join(cl(x) for q in rows[:max(hr, 0)] for x in q if isinstance(x, str) and len(x) < 250)); ld = {"ld": ld} if ld else {}
+    if p: p["_r"] = dict(h=h, r=R); p.update(ld)
+    elif len(R) > 2 and len(PARI) < 40: PARI.append(dict(file=fails, h=h, r=R, **ld))
     return p
 
 def rekini(h, R, fails):
@@ -251,10 +261,15 @@ def pa_dalam(l):
     for p in l: kur.setdefault(p["file"], set()).add(p.get("lot"))
     dalas = {k for v in kur.values() for k in v if k}
     nr = dalas_nr([f for f, v in kur.items() if len(v - {None}) > 1 or v == {None}], dalas)
-    if not nr: return l
+    ld = {}      # viens fails visām daļām: daļu nosaka lapas nosaukums vai virsraksts
+    for p in l:
+        if p.get("ld") and p["file"] not in nr and (len(kur[p["file"]] - {None}) > 1 or kur[p["file"]] == {None}): ld.setdefault(p["file"], set()).add(p["ld"])
+    ld = {f for f, v in ld.items() if (v <= dalas if dalas else len(v) > 1)}
+    if not nr and not ld: return [{a: b for a, b in p.items() if a != "ld"} for p in l]
     out, redz = [], set()
     for p in l:
-        k = nr.get(p["file"])
+        k = nr.get(p["file"]) or p.get("ld") if p["file"] in ld or p["file"] in nr else None
+        p = {a: b for a, b in p.items() if a != "ld"}
         if not k: out.append(p); continue
         s = json.dumps({a: b for a, b in p.items() if a not in ("lot", "_r")}, sort_keys=True, ensure_ascii=False)
         if p.get("lot") in (k, None) or k not in kur[p["file"]]:
@@ -276,7 +291,7 @@ def parrekini(x):
     if not f.exists(): return None
     out = []
     for a in json.loads(gzip.decompress(f.read_bytes())):
-        if p := rekini(a["h"], a["r"], a["file"]): out.append({**p, **({"lot": a["lot"]} if "lot" in a else {})})
+        if p := rekini(a["h"], a["r"], a["file"]): out.append({**p, **{k: a[k] for k in ("lot", "ld") if k in a}})
     return pa_dalam(out)
 
 def xlsx_xml(buf, f):
@@ -307,21 +322,26 @@ def xlsx(buf, f):
     for ws in wb.worksheets:
         if ws.sheet_state != "visible": continue
         ws.reset_dimensions()
-        p = lapa([list(r) for r in ws.iter_rows(values_only=True, max_row=6000, max_col=40)], f)
+        p = lapa([list(r) for r in ws.iter_rows(values_only=True, max_row=6000, max_col=40)], f, ws.title)
         if p: out.append(p)
     return out
 
 def docx(buf, f):
     import docx as dx
-    out = []
-    for t in dx.Document(io.BytesIO(buf)).tables:
-        p = lapa([[c.text for c in r.cells] for r in t.rows], f)
+    from docx.table import Table
+    out, v, d = [], "", dx.Document(io.BytesIO(buf))
+    for el in d.element.body.iterchildren():
+        if el.tag.endswith("}p"):
+            t = cl("".join(q.text or "" for q in el.iter() if q.tag.endswith("}t")))
+            if len(t) < 250 and virsr_dala(t): v = t      # tuvākais virsraksts virs tabulas
+        if not el.tag.endswith("}tbl"): continue
+        p = lapa([[c.text for c in r.cells] for r in Table(el, d).rows], f, v)
         if p: out.append(p)
     return out
 
 def xls(buf, f):
     import xlrd
-    return [p for s in xlrd.open_workbook(file_contents=buf).sheets() if (p := lapa([s.row_values(i) for i in range(s.nrows)], f))]
+    return [p for s in xlrd.open_workbook(file_contents=buf).sheets() if (p := lapa([s.row_values(i) for i in range(s.nrows)], f, s.name))]
 
 def pdf(buf, f):
     """Rezerves variants: teksta PDF ar LVC formu. Rezultātu atzīmē kā pārbaudāmu."""
@@ -374,12 +394,12 @@ def atlasi(l):
     if pr:   # EIS prasībās katra datne ir atsevišķs saraksts (piem., ceļš un būves): patur visas, izmet tikai pilnīgi vienādas
         out, redz = [], set()
         for p in pr:
-            k = (p.get("lot"), p["road"], p["from"], p["ar"], p["t"], tuple(p["det"]), json.dumps(p.get("d2"), sort_keys=True), "" if p["det"] or p.get("d2") else p["file"])
+            k = (p.get("lot"), p.get("ld"), p["road"], p["from"], p["ar"], p["t"], tuple(p["det"]), json.dumps(p.get("d2"), sort_keys=True), "" if p["det"] or p.get("d2") else p["file"])
             if k not in redz: redz.add(k); out.append(p)
         return out
     best = {}
     for p in l:   # l sakārtots no vecākā uz jaunāko dokumentu; xlsx ir svarīgāks par pdf
-        k = (p.get("lot"), p["road"], re.sub(r"\s", "", p["from"]), re.sub(r"\s", "", p["to"]))
+        k = (p.get("lot"), p.get("ld"), p["road"], re.sub(r"\s", "", p["from"]), re.sub(r"\s", "", p["to"]))
         if k in best and p.get("pdf") and not best[k].get("pdf"): continue
         if not p["road"] and k in best and (best[k]["t"], best[k].get("sk", 0)) > (p["t"], p.get("sk", 0)): continue   # bez ceļa numura: lielākais, nevis summa
         best[k] = p
@@ -563,7 +583,7 @@ def main():
             if x["id"] in ip: db.setdefault(x["d"][:4], {}).setdefault(x["id"], ip[x["id"]])
         for g in db: saglaba(db, g)
         vecs.unlink(); (OUT / "das.js").unlink(missing_ok=True); log("Datubāze sadalīta pa gadiem"); publice()
-    def vajag_das(x, e): return e is None or e["v"] < LASA or (e["s"] == "err" or e.get("kl")) and e["m"] < 3
+    def vajag_das(x, e): return e is None or e["v"] < LASA or e["nr"] in PARLASI and not e.get("dl") or (e["s"] == "err" or e.get("kl")) and e["m"] < 3
     def vajag_cen(x, e): return int(x["d"][:4]) <= arhivs.LIDZ and (e is None or e.get("cv", 0) < CV and e.get("cm", 0) < 3)
     rinda, par = [], 0
     for x in visi:   # jauna versija: ja saraksta rindas jau ir datubāzē, pārrēķina bez EIS
@@ -575,7 +595,7 @@ def main():
     for x in visi:
         e = db.setdefault(x["d"][:4], {}).get(x["id"]); a, b = vajag_das(x, e), vajag_cen(x, e)
         if a or b: rinda.append((x, a, b))
-    sv = (dt.date.today() - dt.timedelta(days=45)).strftime("%Y%m%d"); rinda.sort(key=lambda q: q[0]["d"] < sv)   # svaigākie vispirms
+    sv = (dt.date.today() - dt.timedelta(days=45)).strftime("%Y%m%d"); rinda.sort(key=lambda q: (q[0]["nr"] not in PARLASI, q[0]["d"] < sv))   # svaigākie vispirms
     log(f"Ceļu iepirkumi: {len(visi)}, jāapstrādā: {len(rinda)}")
     df = OUT / "diena.json"; sod = dt.date.today().isoformat(); di = json.loads(df.read_text()) if df.exists() else {}
     if di.get("d") != sod: di = dict(d=sod, n=0, captcha=0)
@@ -600,7 +620,7 @@ def main():
         if a:
             if kl and not l and e["l"]: l = e["l"]   # neizdevās: vecos datus nezaudē
             s = "ok" if l else "err" if kl else "nav"
-            e.update(s=s, v=VERSIJA, m=(e.get("m", 0) if e.get("v") == VERSIJA else 0) + 1, l=l, kl=kl); ok += s == "ok"; err += s == "err"
+            e.update(s=s, v=VERSIJA, m=(e.get("m", 0) if e.get("v") == VERSIJA else 0) + 1, l=l, kl=kl, dl=1); ok += s == "ok"; err += s == "err"
             log(f"    -> {s}", "; ".join(f"{q['road']} {q['from']}-{q['to']} AADT {q['aadt']} {q['t']} t, šķembas {q.get('sk')}, caurtekas {q.get('ct')}, virsma {q.get('va')}, recikl. {q.get('rc')}, apmales {q.get('ap')}, bruģis {q.get('br')}" for q in l))
         if b:
             e["cm"] = e.get("cm", 0) + 1
