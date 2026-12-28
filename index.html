@@ -214,7 +214,7 @@ const izp=(T,rr)=>{for(const r of rr){const e=T.get(String(+r.id))||{v:null,l:{}
 /* izsludinātie iepirkumi, kuriem termiņš pagājis, bet piedāvājumu atvēršanas datos to nav; bez apspriedēm ar piegādātājiem */
 async function izsl(y,m,raw,wins,T){const g=[y-1,y,y+1],mm=String(m).padStart(2,'0'),now=new Date(),z=x=>String(x).padStart(2,'0'),tg=now.getFullYear()+z(now.getMonth()+1)+z(now.getDate())+z(now.getHours())+':'+z(now.getMinutes());
   const bez=g.filter(k=>RES.a[k]).map(k=>` AND "Iepirkuma_ID" NOT IN (SELECT "Iepirkuma_ID" FROM "${RES.a[k].id}" WHERE "Iepirkuma_ID" IS NOT NULL)`).join('');
-  const w=`"Piedavajumu_iesniegsanas_datums" LIKE '${y}-${mm}-%'`+bez,lot=new Map,W=new Map;
+  const w=`"Piedavajumu_iesniegsanas_datums" LIKE '%.${mm}.${y}%'`+bez,lot=new Map,W=new Map;
   await Promise.all(g.filter(k=>RES.t[k]).map(async k=>{const id=RES.t[k].id,rr=(await sql(`SELECT ${cols(FX)} FROM "${id}" WHERE ${w} ORDER BY "_id"`)).filter(r=>!/^apspriede/i.test(clean(r.pv))&&dkey(dat(r.t))+(clean(r.h)||'23:59').padStart(5,'0')<=tg);
     if(!rr.length)return;izp(T,rr);for(const r of rr)lot.set(r.id+'|'+(r.dn??''),{...r,t:dat(r.t),nb:1});
     for(const p of await Promise.all(g.filter(b=>RES.b[b]).map(b=>sql(`SELECT ${cols(F2)} FROM "${RES.b[b].id}" WHERE "Iepirkuma_ID" IN (SELECT "Iepirkuma_ID" FROM "${id}" WHERE ${w})`))))for(const c of p)W.set([c.id,c.dn,c.cr,c.lid,c.did].join('|'),c)}));
