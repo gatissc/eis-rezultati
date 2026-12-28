@@ -51,6 +51,17 @@ def iepirkumi():
                    '"CPV_kods_galvenais_prieksmets" cpv,"Piedavajumu_iesniegsanas_termins_datums" t,"Iepirkuma_dalas_numurs" dn,"Iepirkuma_dalas_nosaukums" dt FROM "%s" WHERE "CPV_kods_galvenais_prieksmets" LIKE \'45%%\'' % r["id"])
             for x in api("datastore_search_sql", sql=sql)["records"]:
                 y = res.setdefault(str(int(float(x["id"]))), x); y.setdefault("dalas", {}).update(dala(x["dn"], x["dt"])); y["t"] = x["t"]
+    # izsludinātie, kuriem termiņš pagājis, bet piedāvājumu atvēršanas datos to nav (bez apspriedēm ar piegādātājiem)
+    sod = dt.date.today().strftime("%Y%m%d")
+    for r in api("package_show", id=arhivs.IZSL)["resources"]:
+        m = re.search(r"20\d\d", r["name"])
+        if not (m and r.get("datastore_active") and int(m[0]) >= arhivs.LIDZ): continue
+        sql = ('SELECT DISTINCT "Iepirkuma_ID" id,"Iepirkuma_identifikacijas_numurs" nr,"Iepirkuma_nosaukums" n,"Pasutitaja_registracijas_numurs" pr,"CPV_kods_galvenais_prieksmets" cpv,"Piedavajumu_iesniegsanas_datums" t,'
+               '"Iepirkuma_dalas_nr" dn,"Iepirkuma_dalas_nosaukums" dt,"Proceduras_veids" pv FROM "%s" WHERE "CPV_kods_galvenais_prieksmets" LIKE \'45%%\'' % r["id"])
+        for x in api("datastore_search_sql", sql=sql)["records"]:
+            i = str(int(float(x["id"]))); x["t"] = arhivs.datums(x["t"]); k = x["t"][6:] + x["t"][3:5] + x["t"][:2]
+            if (i in res and not res[i].get("izs")) or not k or int(k[:4]) <= arhivs.LIDZ or k >= sod or (x.get("pv") or "").lower().startswith("apspriede"): continue
+            y = res.setdefault(i, {**x, "izs": 1, "dalas": {}}); y["dalas"].update(dala(x["dn"], x["dt"]))
     for f in sorted((OUT / "arh").glob("20*.json")):
         if int(f.name[:4]) < NO_GADA: continue
         for x in json.loads(f.read_text("utf-8"))["b"]:
