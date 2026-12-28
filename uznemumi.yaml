@@ -1,0 +1,75 @@
+# Uzņēmumi un to pazīmes. Pēc izmaiņām nekas cits nav jāmaina.
+#   reg     - reģistrācijas numuri (iepirkumi, līgumi, Uzņēmumu reģistrs)
+#   vards   - regulārā izteiksme uzņēmuma nosaukumam tekstā (lielie/mazie burti ir svarīgi)
+#   apvieniba - vārdi, pēc kuriem EIS atrod piegādātāju apvienības ar šo uzņēmumu
+#   zinas   - meklējumi ziņu meklētājos
+#   majaslapas - lapas, kurās meklē jaunas saites
+uznemumi:
+  - kods: A
+    nosaukums: SC Grupa
+    reg: {"48503000026": "SIA SC GRUPA"}
+    vards: 'SC\s+G(rupa|RUPA)\w*|Saldus ceļiniek\w*'
+    apvieniba: ["sc grupa", "saldus ceļinieks"]
+    zinas: ['"SC Grupa" (ceļu OR asfalta OR būvdarbi OR Saldus)']
+    majaslapas: ["https://www.scgrupa.lv/"]
+
+  - kods: B
+    nosaukums: Binders
+    reg: {"40003164644": "Ceļu būves firma SIA BINDERS", "46603000113": "SIA Limbažu ceļi"}
+    vards: '\b(Binders|BINDERS)\b|Limbažu ceļ(i|iem|us|os)\b|LIMBAŽU CEĻI'
+    apvieniba: ["binders", "limbažu ceļi"]
+    zinas: ['"Binders" (ceļu OR asfalta OR būvdarbi OR tilta)', '"Limbažu ceļi"']
+    majaslapas: ["https://binders.lv/"]
+
+  - kods: C
+    nosaukums: CBS Igate
+    reg: {"40103411665": "CBS Igate SIA", "41703001139": "SIA Ceļu būvniecības sabiedrība IGATE", "43603024152": "SIA Igates Betons"}
+    vards: '\b(Igate|IGATE)\b|Igates [Bb]eton\w*'
+    apvieniba: ["igate"]
+    zinas: ['"Igate" (ceļu OR asfalta OR būvdarbi OR Jelgava)', '"Igates betons"']
+    majaslapas: ["https://www.igate.lv/"]
+
+  - kods: D
+    nosaukums: ACBR / A.C.B.
+    reg: {"42403006225": "SIA ACBR", "40003095713": "AS A.C.B."}
+    # Grupā ir arī SIA 8 CBR; lai to iekļautu, pievieno reg rindai: "43903002559": "SIA 8 CBR"
+    vards: '\bACBR\b|\bACB\b|A\.\s?C\.\s?B\.'
+    apvieniba: ["acbr", "acb", "a.c.b"]
+    zinas: ['"ACBR" (ceļu OR asfalta OR būvdarbi OR tilta)', '"A.C.B." (ceļu OR asfalta OR būvdarbi) Latvija']
+    majaslapas: ["https://acb.lv/"]
+
+  - kods: E
+    nosaukums: CTB
+    reg: {"42103019682": "SIA CTB"}
+    vards: '\bCTB\b|Ceļu,? tiltu būvniek\w*'
+    apvieniba: ["ctb"]
+    zinas: ['"CTB" (ceļu OR asfalta OR būvdarbi OR Liepāja) Latvija']
+    majaslapas: ["https://www.ctb.lv/"]
+
+  - kods: F
+    nosaukums: VIA
+    reg: {"41203000663": "SIA VIA"}
+    # "via" ir bieži lietots vārds, tāpēc prasa SIA priekšā un izslēdz citus uzņēmumus
+    vards: 'SIA\s*["“”„«»'']*\s*VIA\b(?!\s*(Mežs|Media|Verde|MEDIA|Vitna|Consulting|-S))'
+    apvieniba: ["via"]
+    apvieniba_vards: '(?<!PRO )(?<!Pro )\bVIA\b(?!\s*(Mežs|Media|Verde|MEDIA|Consulting|-S))'
+    zinas: ['"SIA VIA" (ceļu OR asfalta OR būvdarbi OR ielas)']
+    majaslapas: ["https://www.via.com.lv/"]
+
+  - kods: G
+    nosaukums: VIANOVA
+    reg: {"40103387753": "SIA Vianova"}
+    vards: '\b(Vianova|VIANOVA|ViaNova)\b'
+    apvieniba: ["vianova"]
+    zinas: ['"Vianova" (ceļu OR asfalta OR būvdarbi OR ielas)']
+    majaslapas: ["https://www.vianova.lv/lv"]
+
+# RSS plūsmas, kurās izlasa katru jauno rakstu un tekstā meklē uzņēmumu nosaukumus
+rss_pilnteksts:
+  - {nosaukums: Latvijas Valsts ceļi, adrese: "https://lvceli.lv/feed/"}
+
+iestatijumi:
+  pirma_reize_dienas: 30     # cik senus notikumus rādīt pirmajā reizē
+  zinu_dienas: 7             # cik dienas atpakaļ meklē ziņas ikdienā
+  sutit_ari_tuksu: false     # true = e-pasts arī dienās bez jaunumiem
+  bridinat_pec: 3            # pēc cik neveiksmēm pēc kārtas e-pastā pieminēt avotu
