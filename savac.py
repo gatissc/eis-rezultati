@@ -16,7 +16,8 @@ PAUZE = float(os.getenv("PAUZE", "1"))               # pauze starp lejupielādē
 OUT = Path(os.getenv("OUT", Path(__file__).parent / "data"))
 LVC = "40003344207"
 CV = 1                                               # cenu nolasīšanas versija
-VERSIJA = 14                                          # palielina, kad uzlabo nolasīšanu: tukšos iepirkumus apstrādā no jauna
+VERSIJA = 15                                          # palielina, kad uzlabo nolasīšanu: tukšos iepirkumus apstrādā no jauna
+LASA = 14        # EIS pārlasa tikai par šo vecākus ierakstus; jaunākos pārrēķina no saglabātajām rindām
 CELI = re.compile(r"autoceļ|ceļa|ceļu|iel(a|as|u|ām)\b|segum|asfalt|brauktuv|stāvlaukum|velo|ietv|satiksm", re.I)
 MAXB = MAX_MB * 1024 * 1024
 
@@ -231,6 +232,37 @@ def rekini(h, R, fails):
     return dict(file=fails, road=re.sub(r"^([APV])0+(?=\d)", r"\1", re.sub(r"\s", "", h.get("road", "")).upper()), name=h.get("name", ""), **{"from": h.get("from", ""), "to": h.get("to", "")},
                 aadt=aadt(h.get("ar")), ar=h.get("ar", ""), heavy=aadt(h.get("hr")), hr=h.get("hr", ""), t=round(s), det=det, miss=miss, **c2, **({"apr": 1} if apr else {}))
 
+def dalas_nr(faili, dalas):
+    """{fails: daļas numurs} pēc nosaukuma: "2.dala_DDS…", "tāme_1.daļai…", "daļa 3" vai "7.3.pielikums…"."""
+    if len(faili) < 2: return {}
+    a = {}
+    for f in faili:
+        n = Path(f).name
+        if m := re.search(r"(?<!\d)(\d{1,2})[\s._-]{0,3}da[lļ]", n, re.I) or re.search(r"da[lļ]a[\s._-]{0,3}(\d{1,2})(?!\d)", n, re.I): a[f] = int(m[1])
+    if len(set(a.values())) > 1 and (not dalas or set(a.values()) <= dalas): return a
+    m = {f: re.match(r"\W*[A-Za-z]{0,3}(\d{1,2})\.(\d{1,2})(?!\d)", Path(f).name) for f in faili}
+    if dalas and all(m.values()) and len({k[1] for k in m.values()}) == 1:
+        b = {f: int(k[2]) for f, k in m.items()}
+        if len(set(b.values())) > 1 and set(b.values()) <= dalas: return b
+    return {}
+def pa_dalam(l):
+    """Katrai daļai sava tāme: ja visi faili pielikti visām daļām (vai nevienai), piesaista pēc numura faila nosaukumā."""
+    kur = {}
+    for p in l: kur.setdefault(p["file"], set()).add(p.get("lot"))
+    dalas = {k for v in kur.values() for k in v if k}
+    nr = dalas_nr([f for f, v in kur.items() if len(v - {None}) > 1 or v == {None}], dalas)
+    if not nr: return l
+    out, redz = [], set()
+    for p in l:
+        k = nr.get(p["file"])
+        if not k: out.append(p); continue
+        s = json.dumps({a: b for a, b in p.items() if a not in ("lot", "_r")}, sort_keys=True, ensure_ascii=False)
+        if p.get("lot") in (k, None) or k not in kur[p["file"]]:
+            z = (p["file"], s, p.get("lot") and k in kur[p["file"]])
+            if p.get("lot") not in (k, None) and z in redz: continue
+            redz.add(z); out.append({**p, "lot": k})
+    return out
+
 def rindu_fails(x): return OUT / "rindas" / x["d"][:4] / f"{x['id']}.json.gz"
 def saglaba_rindas(x, l):
     """Saraksta rindas (bez cenām) paliek datubāzē: jaunam rādītājam EIS vairs nav jāpārlasa."""
@@ -245,7 +277,7 @@ def parrekini(x):
     out = []
     for a in json.loads(gzip.decompress(f.read_bytes())):
         if p := rekini(a["h"], a["r"], a["file"]): out.append({**p, **({"lot": a["lot"]} if "lot" in a else {})})
-    return out
+    return pa_dalam(out)
 
 def xlsx_xml(buf, f):
     """Rezerves lasītājs failiem, ko openpyxl neatver (bojāti stili u.c.)."""
@@ -498,7 +530,7 @@ def viens(eis, x, das=True, cen=False):
     sar.sort(key=lambda p: p.pop("dd"))
     l = atlasi(sar)
     for p in l: p.pop("pr", None)
-    saglaba_rindas(x, l)
+    l = pa_dalam(l); saglaba_rindas(x, l)
     for p in l: p.pop("_r", None)
     return l, kl
 
@@ -531,12 +563,12 @@ def main():
             if x["id"] in ip: db.setdefault(x["d"][:4], {}).setdefault(x["id"], ip[x["id"]])
         for g in db: saglaba(db, g)
         vecs.unlink(); (OUT / "das.js").unlink(missing_ok=True); log("Datubāze sadalīta pa gadiem"); publice()
-    def vajag_das(x, e): return e is None or e["v"] < VERSIJA or (e["s"] == "err" or e.get("kl")) and e["m"] < 3
+    def vajag_das(x, e): return e is None or e["v"] < LASA or (e["s"] == "err" or e.get("kl")) and e["m"] < 3
     def vajag_cen(x, e): return int(x["d"][:4]) <= arhivs.LIDZ and (e is None or e.get("cv", 0) < CV and e.get("cm", 0) < 3)
     rinda, par = [], 0
     for x in visi:   # jauna versija: ja saraksta rindas jau ir datubāzē, pārrēķina bez EIS
         e = db.get(x["d"][:4], {}).get(x["id"])
-        if e and e["v"] < VERSIJA and not e.get("kl") and (l := parrekini(x)) is not None: e.update(l=l, v=VERSIJA, s="ok" if l else "nav"); par += 1
+        if e and e["v"] < VERSIJA and not e.get("kl") and (l := parrekini(x)) is not None: l += [p for p in e["l"] if p.get("pdf")]; e.update(l=l, v=VERSIJA, s="ok" if l else "nav"); par += 1
     if par:
         for g in db: saglaba(db, g)
         log("Pārrēķināti no saglabātajām rindām:", par)
