@@ -1,37 +1,20 @@
-# Ceļu būvnieki
+# EIS iepirkumu rezultāti
 
-Katru dienu ap plkst. 18:00 apkopo jaunumus par SC Grupu, Binders (t.sk. Limbažu ceļi), CBS Igate (t.sk. Ceļu būvniecības sabiedrība Igate, Igates Betons), ACBR (t.sk. A.C.B.), CTB, VIA un VIANOVA. Ja ir kas jauns, nosūta e-pastu un papildina pārskata lapu.
+- `index.html`: lapa ar piedāvājumiem, zemākajām cenām, asfalta tonnām, virsmas apstrādi un Excel eksportu.
+- `savac.py`: EIS pielikumos atrod darbu apjomu sarakstus un atjauno `data/das/`.
+- `arhivs.py`: 2019.–2025. gada dalībnieki un līgumi no data.gov.lv CSV failiem → `data/arh/GGGG-MM.json`.
+- `cenas.py`: 2019.–2025. gada cenas no EIS atvēršanas kopsavilkumiem.
+- `data/das/GGGG.json`: nolasītie AADT, asfalta tonnas, šķembas, caurtekas, virsmas apstrāde, reciklētais, apmales, betona bruģis un cenas. Lapā no tiem rāda tikai asfaltu, virsmas apstrādi un cenas.
+- `data/rindas/GGGG/`: sarakstu rindas (nosaukums, mērvienība, daudzums; bez cenām), lai jaunus rādītājus varētu aprēķināt bez EIS pārlasīšanas.
+- `.github/workflows/savac.yml`: līdz 200 iepirkumiem dienā (ar roku palaistie ieskaitīti); ja EIS nav sasniedzams, mēģina vēl trīs reizes tajā pašā dienā. Var palaist arī ar roku. Ja EIS prasa CAPTCHA, savācējs beidz darbu un to neapiet.
 
 ## Uzstādīšana
+1. Izveidojiet GitHub repozitoriju un ielieciet tajā visus failus, arī mapi `.github`.
+2. Settings → Pages → Deploy from a branch → `main`, `/ (root)`.
+3. Actions → "Savākt darbu apjomu sarakstus" → Run workflow. Viena palaišana ilgst līdz 45 minūtēm; ja viss nepagūst, turpina nākamajā.
 
-1. Izveido GitHub repozitoriju un augšupielādē visu šīs mapes saturu, arī slēpto mapi `.github`.
-2. **Settings → Secrets and variables → Actions → New repository secret**:
-   - `GMAIL_LIETOTAJS`: Gmail adrese, no kuras sūtīt;
-   - `GMAIL_PAROLE`: Google konta *lietotnes parole* (16 zīmes, nevis parastā parole);
-   - `SANEMEJI`: saņēmēju adreses, atdalītas ar komatu. Ja nav norādīts, sūta uz to pašu Gmail adresi.
-3. **Actions → Ceļu būvnieki → Run workflow**. Darba kopsavilkumā redzams, kuri avoti nolasīti.
-4. Pārskata lapai: **Settings → Pages → Deploy from a branch → `main`, `/docs`**. Bezmaksas kontā Pages darbojas tikai publiskam repozitorijam. Privātā var lejupielādēt un atvērt `docs/index.html`.
+GitHub Pages privātam repozitorijam vajag maksas plānu. Bez tā repozitorijs jāveido publisks (tajā ir tikai publiski EIS dati).
 
-## Avoti
-
-| Avots | Ko ziņo |
-|---|---|
-| Google un Bing ziņas | raksti, kuros minēts uzņēmums |
-| Latvijas Valsts ceļu ziņas | teikums, kurā minēts uzņēmums (piemēram, līgumcena) |
-| EIS dati portālā data.gov.lv | jauni piedāvājumi ar cenu un vietu pēc cenas; jauni līgumi un līguma summas izmaiņas |
-| Uzņēmumu reģistra dati portālā data.gov.lv | izmaiņas (amatpersonas, dalībnieki, adrese u. c.), jauni gada pārskati |
-| Uzņēmumu mājaslapas | jaunas sadaļas, raksti un projekti |
-
-Pirmajā reizē rāda ziņas un piedāvājumus par pēdējām 30 dienām. Līgumus, reģistra datus un mājaslapas pirmajā reizē tikai iegaumē un par izmaiņām ziņo no nākamās reizes.
-
-## Pielāgošana
-
-- **Uzņēmumi un meklējumi:** `uznemumi.yaml`. Jaunu uzņēmumu pievieno, nokopējot esošu ierakstu.
-- **E-pasts arī dienās bez jaunumiem:** `sutit_ari_tuksu: true` turpat.
-- **Laiks:** abas `cron` rindas failā `.github/workflows/agents.yml` un tās pašas vērtības solī "Vai šis ir īstais laiks".
-
-## Ja kaut kas nedarbojas
-
-Ja avotu nevar nolasīt, pārējie turpina darbu, un nākamajā dienā to mēģina vēlreiz. Pēc trim neveiksmēm pēc kārtas avots ir pieminēts nākamajā e-pastā. Ja neizdodas nosūtīt e-pastu vai nolasīt visas ziņas vai visus valsts datus, darbs beidzas ar kļūdu un GitHub par to paziņo; nenosūtītie jaunumi aiziet nākamajā reizē.
-
-Testi: `pip install pytest && python -m pytest`
+Iestatījumi (vides mainīgie): `NO_GADA`, `LAIKS_MIN`, `MAX_MB`.
+- Saite `#grafiks`: aktuālā gada līgumi ar CPV 45, kopsumma un 3 lielākie ieguvēji.
+- Līguma datums un darbu ilgums (plānotais izpildes termiņš) ir no data.gov.lv; 2019.–2025. gadam tos `arhivs.py` ieraksta arhīvā.
