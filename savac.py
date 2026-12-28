@@ -11,7 +11,7 @@ MAX_MB = int(os.getenv("MAX_MB", "600"))             # lielākus pielikumus izla
 BLIVUMS = 2.5                                        # asfalta blīvums, t/m3
 API = os.getenv("API", "https://data.gov.lv/dati/api/3/action/")
 EIS = os.getenv("EIS", "https://www.eis.gov.lv/EKEIS")
-MAX_IEP = int(os.getenv("MAX_IEP", "100"))   # iepirkumi vienā palaišanā (reizi dienā), lai nepārslogotu EIS
+MAX_IEP = int(os.getenv("MAX_IEP", "200"))   # iepirkumi dienā, automātiski un ar roku kopā, lai nepārslogotu EIS
 PAUZE = float(os.getenv("PAUZE", "1"))               # pauze starp lejupielādēm, s
 OUT = Path(os.getenv("OUT", Path(__file__).parent / "data"))
 LVC = "40003344207"
@@ -622,7 +622,7 @@ def main():
     if di.get("d") != sod: di = dict(d=sod, n=0, captcha=0)
     def diena(**k): di.update(k); df.write_text(json.dumps(di))
     if di["captcha"]: log("EIS šodien jau prasīja CAPTCHA; turpinās rīt."); return 0
-    lim = min(MAX_IEP, 2 * MAX_IEP - di["n"]) if os.getenv("GITHUB_EVENT_NAME") == "workflow_dispatch" else MAX_IEP - di["n"]
+    lim = MAX_IEP - di["n"]
     if lim <= 0: log("Šodienas apjoms jau nolasīts."); return 0
     beigas = time.time() + LAIKS_MIN * 60; ok = err = nav = nc = 0; eis = Eis(); pub = time.time()
     for n, (x, a, b) in enumerate(rinda):
