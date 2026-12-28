@@ -1,6 +1,6 @@
 """Savāc darbu apjomu sarakstus no EIS pielikumiem un saglabā AADT un asfalta tonnas failā data/das.js.
 Katru iepirkumu apstrādā vienu reizi; kļūdas gadījumā mēģina vēl divas reizes nākamajās dienās."""
-import datetime as dt, gzip, html, io, json, os, re, shutil, subprocess, sys, tempfile, time, urllib.parse, urllib.request, zipfile
+import datetime as dt, gzip, html, io, json, os, re, shutil, subprocess, sys, tempfile, time, unicodedata, urllib.parse, urllib.request, zipfile
 from pathlib import Path
 import openpyxl
 import arhivs, cenas
@@ -17,8 +17,8 @@ OUT = Path(os.getenv("OUT", Path(__file__).parent / "data"))
 LVC = "40003344207"
 CV = 1                                               # cenu nolasīšanas versija
 # daudzdaļu iepirkumi, kuros visas daļas ir vienā failā: vienreiz jāpārlasa, lai daļu noteiktu pēc lapas nosaukuma
-PARLASI = set("""KAP 2026/5|DNP 2026/9K|TNP 2026/24|BNP 2026/18 AK|TNP 2026/36|DNP 2026/34K|TNP 2026/94|DPPA 2026/22|LNP 2026/14|MNP 2026/01|RDĪD 2026/21|DAP 2026/6|SKS 2026/03|KAP 2026/002B|JNP 2026/17|NAP 2026/4|AMD 2026/18|LNP 2026/42|ĶNP 2026/31|VNP 2026/053AK|JNP 2026/53|JNP 2026/57|JNP 2026/67|KNP 2026/13|VNP 2026/083AK|JNP 2026/70|KNP 2026/19|AMD 2026/88""".split("|"))
-VERSIJA = 15                                          # palielina, kad uzlabo nolasīšanu: tukšos iepirkumus apstrādā no jauna
+PARLASI = set("""MNP 2026/01|JNP 2026/17|JNP 2026/57|JNP 2026/70|SKS 2026/03|AMD 2026/18|ĶNP 2026/31|VNP 2026/053AK|LNP 2026/42|AMD 2026/88|DAP 2026/6|KAP 2026/002B|RDĪD 2026/21|JNP 2026/53""".split("|"))
+VERSIJA = 16                                          # palielina, kad uzlabo nolasīšanu: tukšos iepirkumus apstrādā no jauna
 LASA = 14        # EIS pārlasa tikai par šo vecākus ierakstus; jaunākos pārrēķina no saglabātajām rindām
 CELI = re.compile(r"autoceļ|ceļa|ceļu|iel(a|as|u|ām)\b|segum|asfalt|brauktuv|stāvlaukum|velo|ietv|satiksm", re.I)
 MAXB = MAX_MB * 1024 * 1024
@@ -38,25 +38,30 @@ def api(act, **p):
             if i == 2: raise
             time.sleep(10)
 
+def dala(nr, nos):
+    """{daļas numurs: nosaukums} vai {}"""
+    try: return {int(float(nr)): nos or ""}
+    except (TypeError, ValueError): return {}
 def iepirkumi():
     res = {}
     for r in api("package_show", id="iepirkumu-piedavajumu-atversanu-datu-grupa")["resources"]:
         m = re.search(r"20\d\d", r["name"])
         if m and r.get("datastore_active") and int(m[0]) >= max(NO_GADA, arhivs.LIDZ + 1):
             sql = ('SELECT DISTINCT "Iepirkuma_ID" id,"Iepirkuma_identifikacijas_numurs" nr,"Iepirkuma_nosaukums" n,"Pasutitaja_registracijas_numurs" pr,'
-                   '"CPV_kods_galvenais_prieksmets" cpv,"Piedavajumu_iesniegsanas_termins_datums" t FROM "%s" WHERE "CPV_kods_galvenais_prieksmets" LIKE \'45%%\'' % r["id"])
-            for x in api("datastore_search_sql", sql=sql)["records"]: res[str(int(float(x["id"])))] = x
+                   '"CPV_kods_galvenais_prieksmets" cpv,"Piedavajumu_iesniegsanas_termins_datums" t,"Iepirkuma_dalas_numurs" dn,"Iepirkuma_dalas_nosaukums" dt FROM "%s" WHERE "CPV_kods_galvenais_prieksmets" LIKE \'45%%\'' % r["id"])
+            for x in api("datastore_search_sql", sql=sql)["records"]:
+                y = res.setdefault(str(int(float(x["id"]))), x); y.setdefault("dalas", {}).update(dala(x["dn"], x["dt"])); y["t"] = x["t"]
     for f in sorted((OUT / "arh").glob("20*.json")):
         if int(f.name[:4]) < NO_GADA: continue
         for x in json.loads(f.read_text("utf-8"))["b"]:
-            if x["cpv"].startswith("45"): res[x["id"]] = x
+            if x["cpv"].startswith("45"): res[x["id"]] = x; x["dalas"] = {k: v for q in x["l"] for k, v in dala(q[0], q[1]).items()}
     out = []
     for i, x in res.items():
         d = re.search(r"(\d\d)\.(\d\d)\.(\d{4})", x["t"] or "")
         if not d or int(d[3]) < NO_GADA: continue
         lvc = str(x["pr"]).split(".")[0] == LVC
         if lvc or re.match(r"45233|45221", x["cpv"]) or CELI.search(x["n"] or ""):
-            out.append(dict(id=i, cpv=x["cpv"] or "", nr=x["nr"], n=x["n"], lvc=lvc, d=d[3] + d[2] + d[1]))
+            out.append(dict(id=i, cpv=x["cpv"] or "", nr=x["nr"], n=x["n"], lvc=lvc, d=d[3] + d[2] + d[1], dalas=x.get("dalas") or {}))
     return sorted(out, key=lambda x: (x["lvc"], bool(re.match("45233(1|2[0-7]|000)", x["cpv"])), x["d"]), reverse=True)
 
 # ---------- saraksta nolasīšana ----------
@@ -83,6 +88,7 @@ PAPILD = re.compile(r"\s*(?:[,;(+]|\bun\b|\bar\b|\bieskaitot\b|\bt\.\s?sk\.?|\bt
 def karta(n, u, q, bez_verba=False):
     """None = nav asfalta kārta; (tonnas vai None, apraksts)"""
     if n: n = PAPILD.sub("", n) if ASF.search(PAPILD.sub("", n)) else n     # "... būvniecība 4 cm, gruntēšana": papilddarbs kārtu neizslēdz
+    if bez_verba and n and re.search(r"[Aa]sfalts\s?[-–]\s?[A-ZĀ-Ž][a-zā-ž]{3}", n): return None     # ceļa nosaukums "Asfalts-Galvāni"
     if not n or not q or q <= 0 or not ASF.search(n) or NE.search(n) or bool(JA.search(n)) == bez_verba: return None
     if bez_verba and NE2.search(n) or RC.search(n) or re.search(r"minerālm|nesaist|salizt|ierakum|šķemb(?!u mast)", n[:ASF.search(n).start()], re.I): return None
     u = u.lower().replace("²", "2").replace("³", "3").replace(" ", "").strip(".")
@@ -255,12 +261,26 @@ def dalas_nr(faili, dalas):
         b = {f: int(k[2]) for f, k in m.items()}
         if len(set(b.values())) > 1 and set(b.values()) <= dalas: return b
     return {}
-def pa_dalam(l):
+VISP = re.compile(r"asfal|darb|daudz|apjom|saraks|tame|pielik|piedav|finan|nolik|tehn|specif|iepirk|veidn|forma|grozi|labot|preciz|konsol|segum|remont|buvni|parbuv|atjaun|izbuv|izmaks|novad|pagas|pilse|iela|cela|celu|orien|gadam|publi|projek|kopsa")
+def saknes(t):
+    t = "".join(k for k in unicodedata.normalize("NFD", t.lower()) if not unicodedata.combining(k))
+    return {w[:max(5, len(w) - 2)][:7] for w in re.findall(r"[a-z]{5,}", t) if not VISP.match(w)}
+def dala_pec_nosaukuma(f, dalas):
+    """Daļa pēc faila nosaukuma: "3_daļa…", "I-dala…" vai ielas/vietas vārds, kas ir tikai vienas daļas nosaukumā."""
+    if len(dalas or {}) < 2: return None
+    n = {int(k) for k in re.findall(r"(?<!\d)(\d{1,2})[\s._-]{0,3}da[lļ]", f, re.I)} | {["I", "II", "III", "IV", "V", "VI", "VII", "VIII"].index(k) + 1 for k in re.findall(r"(?<![A-Za-z])(I{1,3}|IV|VI{0,3})[\s._-]{1,3}da[lļ]", f)}
+    if n: return n.pop() if len(n) == 1 and n <= set(dalas) else None
+    a = saknes(re.sub(r"\.\w{2,5}(?=/|$)", " ", f)); b = {k: a & saknes(v) for k, v in dalas.items()}
+    kop = set.intersection(*b.values()); b = [k for k, v in b.items() if v - kop]
+    return b[0] if len(b) == 1 else None
+def pa_dalam(l, nosauk=None):
     """Katrai daļai sava tāme: ja visi faili pielikti visām daļām (vai nevienai), piesaista pēc numura faila nosaukumā."""
     kur = {}
     for p in l: kur.setdefault(p["file"], set()).add(p.get("lot"))
     dalas = {k for v in kur.values() for k in v if k}
     nr = dalas_nr([f for f, v in kur.items() if len(v - {None}) > 1 or v == {None}], dalas)
+    for f, v in kur.items():
+        if f not in nr and (len(v - {None}) > 1 or v == {None}) and (k := dala_pec_nosaukuma(f, nosauk)): nr[f] = k
     ld = {}      # viens fails visām daļām: daļu nosaka lapas nosaukums vai virsraksts
     for p in l:
         if p.get("ld") and p["file"] not in nr and (len(kur[p["file"]] - {None}) > 1 or kur[p["file"]] == {None}): ld.setdefault(p["file"], set()).add(p["ld"])
@@ -292,7 +312,7 @@ def parrekini(x):
     out = []
     for a in json.loads(gzip.decompress(f.read_bytes())):
         if p := rekini(a["h"], a["r"], a["file"]): out.append({**p, **{k: a[k] for k in ("lot", "ld") if k in a}})
-    return pa_dalam(out)
+    return pa_dalam(out, x.get("dalas"))
 
 def xlsx_xml(buf, f):
     """Rezerves lasītājs failiem, ko openpyxl neatver (bojāti stili u.c.)."""
@@ -537,8 +557,9 @@ def viens(eis, x, das=True, cen=False):
                 if not at and re.search(r"\.xls[xm]?$", nos, re.I): galvu_logs(q_buf, nos)
                 IZL.clear()
                 for p in at:
-                    m = re.search(r"(\d+)\s*\.\s*(?:iepirkuma\s+)?da[ļl]", vards + " / " + nos + " / " + p.pop("path", ""), re.I)
+                    m = re.search(r"(\d+)\s*\.\s*(?:iepirkuma\s+)?da[ļl]", vards + " / " + nos + " / " + (cel := p.pop("path", "")), re.I)
                     if m: p["lot"] = int(m[1])
+                    elif k := dala_pec_nosaukuma(cel + nos, x.get("dalas")): p["lot"] = k
                     p["dd"] = d.get("Id") or 0
                     if prasibas and (ir(p) or p["road"]): p["pr"] = 1
                     sar.append(p)
@@ -550,7 +571,7 @@ def viens(eis, x, das=True, cen=False):
     sar.sort(key=lambda p: p.pop("dd"))
     l = atlasi(sar)
     for p in l: p.pop("pr", None)
-    l = pa_dalam(l); saglaba_rindas(x, l)
+    l = pa_dalam(l, x.get("dalas")); saglaba_rindas(x, l)
     for p in l: p.pop("_r", None)
     return l, kl
 
@@ -583,7 +604,7 @@ def main():
             if x["id"] in ip: db.setdefault(x["d"][:4], {}).setdefault(x["id"], ip[x["id"]])
         for g in db: saglaba(db, g)
         vecs.unlink(); (OUT / "das.js").unlink(missing_ok=True); log("Datubāze sadalīta pa gadiem"); publice()
-    def vajag_das(x, e): return e is None or e["v"] < LASA or e["nr"] in PARLASI and not e.get("dl") or (e["s"] == "err" or e.get("kl")) and e["m"] < 3
+    def vajag_das(x, e): return e is None or e["v"] < LASA or e["nr"] in PARLASI and e.get("dl") != 2 or (e["s"] == "err" or e.get("kl")) and e["m"] < 3
     def vajag_cen(x, e): return int(x["d"][:4]) <= arhivs.LIDZ and (e is None or e.get("cv", 0) < CV and e.get("cm", 0) < 3)
     rinda, par = [], 0
     for x in visi:   # jauna versija: ja saraksta rindas jau ir datubāzē, pārrēķina bez EIS
@@ -620,7 +641,7 @@ def main():
         if a:
             if kl and not l and e["l"]: l = e["l"]   # neizdevās: vecos datus nezaudē
             s = "ok" if l else "err" if kl else "nav"
-            e.update(s=s, v=VERSIJA, m=(e.get("m", 0) if e.get("v") == VERSIJA else 0) + 1, l=l, kl=kl, dl=1); ok += s == "ok"; err += s == "err"
+            e.update(s=s, v=VERSIJA, m=(e.get("m", 0) if e.get("v") == VERSIJA else 0) + 1, l=l, kl=kl, dl=2); ok += s == "ok"; err += s == "err"
             log(f"    -> {s}", "; ".join(f"{q['road']} {q['from']}-{q['to']} AADT {q['aadt']} {q['t']} t, šķembas {q.get('sk')}, caurtekas {q.get('ct')}, virsma {q.get('va')}, recikl. {q.get('rc')}, apmales {q.get('ap')}, bruģis {q.get('br')}" for q in l))
         if b:
             e["cm"] = e.get("cm", 0) + 1
